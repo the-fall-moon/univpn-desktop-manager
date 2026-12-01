@@ -1,0 +1,14 @@
+# Local VPN state, WireGuard keys, and gateway configuration
+/full/univpn/private/
+/archived-profiles/
+/vpn-source-*.json
+*.conf
+*.key
+*.pem
+*.log
+.env
+.env.*
+.venv/
+__pycache__/
+*.py[cod]
+*.lnk
