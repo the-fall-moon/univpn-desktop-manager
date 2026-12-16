@@ -8,7 +8,7 @@ Remove uninstalls only this named tunnel; it does not delete keys or volumes.
 #>
 [CmdletBinding()]
 param(
-    [ValidateSet('Connect','Init','Status','Stop','Remove')][string]$Mode='Connect',
+    [ValidateSet('Connect','Reconnect','ReloadTunnel','CheckRoutes','Init','Status','Stop','Remove')][string]$Mode='Connect',
     [ValidatePattern('^[a-z][a-z0-9-]{0,23}$')][string]$Name='lab',
     [string]$RootDirectory,
     [string]$GatewayConfig,
@@ -112,35 +112,10 @@ function Wait-UVPNRuntime([string[]]$Compose) {
     throw 'Runtime preparation timed out. Inspect the profile logs; no login was submitted.'
 }
 
-function Test-UVPNApplicationProbe($Probe) {
-    $client=[Net.Sockets.TcpClient]::new()
-    try {
-        $pending=$client.BeginConnect([string]$Probe.host,[int]$Probe.port,$null,$null)
-        if (-not $pending.AsyncWaitHandle.WaitOne(2000)) { return $false }
-        $client.EndConnect($pending)
-        $stream=$client.GetStream()
-        $stream.ReadTimeout=2000
-        $expected=[Text.Encoding]::UTF8.GetBytes([string]$Probe.banner_prefix)
-        if ($expected.Length -eq 0 -or $expected.Length -gt 256) { return $false }
-        $bytes=New-Object byte[] $expected.Length
-        $read=0
-        while ($read -lt $expected.Length) {
-            $count=$stream.Read($bytes,$read,$expected.Length-$read)
-            if ($count -eq 0) { return $false }
-            $read+=$count
-        }
-        for ($index=0;$index -lt $expected.Length;$index++) {
-            if ($bytes[$index] -ne $expected[$index]) { return $false }
-        }
-        return $true
-    } catch { return $false }
-    finally { $client.Dispose() }
-}
-
 function Invoke-UVPNClient {
     param([string]$Action,[string]$ProfileName,[string]$Root,[string]$Config,[string]$ProfileImage,[string]$Subnet,[int]$Port)
     if ($ProfileName -cnotmatch '^[a-z][a-z0-9-]{0,23}$') { throw 'Invalid profile name.' }
-    if ($Action -in @('Connect','Init')) { $null=Ensure-UVPNWireGuard }
+    if ($Action -in @('Connect','Reconnect','ReloadTunnel','CheckRoutes','Init')) { $null=Ensure-UVPNWireGuard }
     $directory=Join-Path (Join-Path $Root 'private') $ProfileName
     $metadataPath=Join-Path $directory 'profile.json'
     if (-not (Test-Path -LiteralPath $metadataPath)) {
@@ -152,7 +127,8 @@ function Invoke-UVPNClient {
     $metadata=Get-Content -LiteralPath $metadataPath -Raw | ConvertFrom-Json
     if ($metadata.schema_version -ne 1 -or $metadata.name -cne $ProfileName) { throw 'Profile metadata is invalid.' }
     $composeFile=Write-UVPNCompose $directory ([string]$metadata.image)
-    $compose=@('compose','-f',$composeFile,'-p',('univpn-'+$ProfileName))
+    $runtimeFile=Join-Path $PSScriptRoot 'tunnel-runtime.yml'
+    $compose=@('compose','-f',$composeFile,'-f',$runtimeFile,'-p',('univpn-'+$ProfileName))
     $tunnel='univpn-'+$ProfileName
     $gatewayFile=Join-Path $directory 'vpn.json'
     $tunnelFile=Join-Path $directory ($tunnel+'.conf')
@@ -172,10 +148,30 @@ function Invoke-UVPNClient {
         return
     }
     $null=Invoke-UVPNGateway -Mode Plan -TunnelConfig $tunnelFile -GatewayConfig $gatewayFile -Endpoint $endpoint
-    Invoke-UVPNDocker ($compose+@('up','-d','--pull','missing'))
+    # Recheck the state the user confirmed. Never turn a stale retry or route
+    # check into a fresh login, or stop an authentication waiting for its SMS.
+    $running=& docker @compose ps --status running --quiet vpn
+    if ($LASTEXITCODE -ne 0) { throw 'Cannot inspect this profile container.' }
+    if ($Action -in @('Reconnect','ReloadTunnel','CheckRoutes')) {
+        if (-not $running) { throw 'Profile stopped. Refresh before connecting.' }
+        $current=Get-UVPNContainerState $compose
+        $loggedIn=$current.state -eq 'authenticated' -and $current.engine_alive -and $current.authenticated -and $current.tunnel_started
+        $expected=switch ($Action) {
+            'Reconnect'    { $current.state -eq 'failed' -and $current.requires_restart -and -not $current.authenticated }
+            'ReloadTunnel' { $loggedIn -and $false -eq $current.data_plane_ready }
+            'CheckRoutes'  { $loggedIn -and $current.data_plane_ready }
+        }
+        if (-not $expected -or $current.operation_in_progress) { throw 'Profile state changed. Refresh before continuing.' }
+        if ($Action -ne 'CheckRoutes') {
+            Invoke-UVPNDocker ($compose+@('stop','vpn'))
+            $running=$null
+        }
+    }
+    if (-not $running) { Invoke-UVPNDocker ($compose+@('up','-d','--pull','missing')) }
     Wait-UVPNRuntime $compose
     $status=Get-UVPNContainerState $compose
     if (-not $status.authenticated) {
+        if ($Action -eq 'CheckRoutes') { throw 'Session ended. Refresh before connecting.' }
         $command=if ($status.state -eq 'awaiting_sms') { 'sms' } elseif ($status.state -eq 'idle') { 'login' } else {
             throw 'The previous authentication ended. Run Stop, then Connect for one new explicit login.'
         }
@@ -201,10 +197,14 @@ function Invoke-UVPNClient {
     $deadline=[DateTime]::UtcNow.AddSeconds(40)
     do {
         $status=Get-UVPNContainerState $compose
-        if ($status.data_plane_ready) { break }
+        if ($status.engine_alive -and $status.authenticated -and $status.tunnel_started) { break }
+        if ($status.requires_restart -or -not $status.engine_alive) { throw (Get-UVPNLoginFailure $status) }
         Start-Sleep -Seconds 2
     } while ([DateTime]::UtcNow -lt $deadline)
-    if (-not $status.data_plane_ready) { throw 'Authentication completed but the real target probe is not ready; Windows entry was not installed.' }
+    if (-not ($status.engine_alive -and $status.authenticated -and $status.tunnel_started)) {
+        throw 'VPN tunnel did not start before the deadline.'
+    }
+    Write-Host ('Login successful; VPN tunnel started. Profile: '+$ProfileName)
     $existing=Get-Service -Name ('WireGuardTunnel$'+$tunnel) -ErrorAction SilentlyContinue
     if ($existing) {
         $plan=Invoke-UVPNGateway -Mode Plan -TunnelConfig $tunnelFile -GatewayConfig $gatewayFile -Endpoint $endpoint
@@ -223,15 +223,7 @@ function Invoke-UVPNClient {
             throw 'The new Windows tunnel is not the best route to every target.'
         }
     }
-    $probe=(Get-Content -LiteralPath $gatewayFile -Raw | ConvertFrom-Json).probe
-    $deadline=[DateTime]::UtcNow.AddSeconds(15)
-    do {
-        $reachable=Test-UVPNApplicationProbe $probe
-        if ($reachable) { break }
-        Start-Sleep -Seconds 2
-    } while ([DateTime]::UtcNow -lt $deadline)
-    if (-not $reachable) { throw 'Container VPN and Windows routes are ready, but the Windows application probe failed. Inspect the dedicated tunnel; no authentication was retried.' }
-    Write-Host ('Connected; Windows target banner verified. Use original IPs in your apps. Profile: '+$ProfileName)
+    Write-Host ('Windows routes ready. Profile: '+$ProfileName)
 }
 
 if (-not $script:UVPNClientDotSourced) {

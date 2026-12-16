@@ -1,0 +1,6 @@
+services:
+  vpn:
+    entrypoint: ["/usr/bin/tini", "--", "/usr/bin/python3", "/opt/tunnel_runtime.py"]
+    volumes:
+      # Compose resolves relative paths against private/<name>/compose.yml.
+      - ../../tunnel_runtime.py:/opt/tunnel_runtime.py:ro

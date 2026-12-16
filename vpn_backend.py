@@ -45,7 +45,6 @@ def profiles():
                 raise ValueError("实例名称与目录不一致")
             rows[name] = dict(gateway=f"{vpn['gateway']}:{vpn['port']}",
                               targets=vpn["allowed_cidrs"], client=vpn["wireguard_client"],
-                              probe=f"{vpn['probe']['host']}:{vpn['probe']['port']}",
                               port=meta["udp_port"], subnet=meta["access_subnet"],
                               pin=vpn.get("approved_certificate_sha256", ""))
         except (OSError, ValueError, KeyError, TypeError) as exc:
@@ -74,9 +73,14 @@ def status(rows):
         else:
             try:
                 s = json.loads(run([DOCKER, "exec", container, "vpnctl", "status"], check=False))
-                if s.get("authenticated") and s.get("data_plane_ready"):
+                if s.get("engine_alive") and s.get("authenticated") and s.get("tunnel_started"):
                     routed = all((f"univpn-{name}", cidr) in routes for cidr in row["targets"])
-                    result[name] = "已连接" if routed else "等待路由"
+                    if not s.get("data_plane_ready"):
+                        result[name] = "已登录"
+                    else:
+                        result[name] = "已连接" if routed else "待配路由"
+                elif s.get("requires_restart"):
+                    result[name] = "认证失败"
                 else:
                     result[name] = {"idle": "待登录", "awaiting_sms": "等待验证码",
                                     "failed": "认证失败"}.get(s.get("state"), "准备中")
@@ -85,7 +89,7 @@ def status(rows):
     return result
 
 
-def network_config(name, gateway, targets, probe, pin, *, editing=False):
+def network_config(name, gateway, targets, pin, *, editing=False):
     if not NAME.fullmatch(name) or os.path.isreserved(name):
         raise ValueError("实例名须以小写字母开头，限 24 位小写字母、数字或连字符。")
     if not editing and (PRIVATE / name).exists():
@@ -106,13 +110,7 @@ def network_config(name, gateway, targets, probe, pin, *, editing=False):
     nets = [ipaddress.IPv4Network(x) for x in re.split(r"[,，\s]+", targets) if x]
     if not nets or any(n.prefixlen == 0 for n in nets) or len(set(nets)) != len(nets):
         raise ValueError("目标须为不重复的 IPv4 或 IPv4 CIDR，且不能是默认路由。")
-    if not probe and len(nets) == 1 and nets[0].prefixlen == 32:
-        probe = str(nets[0].network_address)
-    peer, ssh_port = endpoint(probe, 22)
-    if not any(ipaddress.IPv4Address(peer) in n for n in nets):
-        raise ValueError("SSH 探针必须位于目标范围内。")
-    config = dict(gateway=host, port=port, allowed_cidrs=list(map(str, nets)),
-                  probe=dict(host=peer, port=ssh_port, banner_prefix="SSH-2.0-"))
+    config = dict(gateway=host, port=port, allowed_cidrs=list(map(str, nets)))
     if pin:
         if not re.fullmatch(r"[0-9a-fA-F]{64}", pin):
             raise ValueError("证书指纹须为独立核对过的 64 位十六进制 SHA-256。")
@@ -201,6 +199,7 @@ def edit(name, config, expected):
     tunnel = folder / f"univpn-{name}.conf"
     current = json.loads(runtime.read_text("utf-8-sig"))
     new = {**current, **config}
+    new.pop("probe", None)
     if not config.get("approved_certificate_sha256"):
         new.pop("approved_certificate_sha256", None)
     if new == current:
@@ -216,6 +215,7 @@ def edit(name, config, expected):
     if source.is_file():
         original = json.loads(source.read_text("utf-8-sig"))
         original.update(config)
+        original.pop("probe", None)
         if "approved_certificate_sha256" not in config:
             original.pop("approved_certificate_sha256", None)
         updates[source] = json.dumps(original, indent=2)
@@ -276,19 +276,11 @@ def archive(name):
 def terminal(name, mode):
     if not NAME.fullmatch(name) or not (PRIVATE / name / "profile.json").is_file():
         raise ValueError("实例不存在。")
-    if mode not in ("Connect", "Stop", "Reconnect"):
+    if mode not in ("Connect", "Stop", "Reconnect", "ReloadTunnel", "CheckRoutes"):
         raise ValueError("操作无效。")
-    restart = ""
-    if mode == "Reconnect":
-        restart = (f"$raw=docker exec univpn-{name}-vpn-1 vpnctl status; "
-                   "$s=$raw | ConvertFrom-Json; "
-                   "if (!$s.requires_restart -or $s.state -ne 'failed'){"
-                   "Read-Host 'Profile state changed. Refresh before reconnecting'; exit 1}; "
-                   f"& '.\\univpn.cmd' -Name '{name}' -Mode Stop; if($LASTEXITCODE){{exit 1}}; ")
-        mode = "Connect"
     cmd = (f"$Host.UI.RawUI.WindowTitle='UniVPN - {name}'; "
            "docker desktop start --timeout 180; if($LASTEXITCODE){Read-Host 'Docker startup failed. Enter to close';exit 1}; "
-           f"{restart}& '.\\univpn.cmd' -Name '{name}' -Mode {mode}; "
+           f"& '.\\univpn.cmd' -Name '{name}' -Mode {mode}; "
            "$code=$LASTEXITCODE; if($code){Read-Host 'Press Enter to close'}; exit $code")
     return subprocess.Popen([PS, "-NoProfile", "-Command", cmd], cwd=CLIENT, env=ENV,
                             creationflags=subprocess.CREATE_NEW_CONSOLE)

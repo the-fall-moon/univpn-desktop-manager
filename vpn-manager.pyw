@@ -143,7 +143,8 @@ class Manager:
         title.pack(fill="x", pady=(2, 12))
         label(title, name, 24, bold=True).pack(side="left")
         state = self.state(name)
-        label(title, "●  " + state, 11, "#187556" if state == "已连接" else MUTED).pack(side="left", padx=16)
+        login = "已登录" if state == "待配路由" else state
+        label(title, "●  " + login, 11, "#187556" if login in ("已登录", "已连接") else MUTED).pack(side="left", padx=16)
         if "error" in row:
             label(self.left, row["error"], wraplength=330).pack(anchor="w")
             return
@@ -161,15 +162,19 @@ class Manager:
         target_text.pack(fill="x")
         fields = tk.Frame(self.left, bg=WHITE)
         fields.pack(fill="x", pady=12)
-        for i, (key, value) in enumerate([("VPN 网关", row["gateway"]), ("SSH 探针", row["probe"]),
+        forwarding = {"已连接": "就绪", "待配路由": "缺少 Windows 路由",
+                      "已登录": "未就绪，可重新连接以加载隧道配置"}
+        for i, (key, value) in enumerate([("VPN 网关", row["gateway"]),
+                                         ("本机转发", forwarding.get(state, "未就绪")),
                                          ("本机隧道 IP", row["client"]), ("WireGuard 网卡", "univpn-" + name)]):
             label(fields, key, 10, MUTED).grid(row=i, column=0, sticky="w", pady=4, padx=(0, 16))
             label(fields, value, 10).grid(row=i, column=1, sticky="w")
         actions = tk.Frame(self.left, bg=WHITE)
         actions.pack(fill="x", pady=4)
-        retry = state == "认证失败"
-        connect = button(actions, "重新连接" if retry else "连接",
-                         lambda: self.action(name, "Reconnect" if retry else "Connect"), True)
+        caption, mode = {"认证失败": ("重新连接", "Reconnect"),
+                         "已登录": ("重新连接", "ReloadTunnel"),
+                         "待配路由": ("检查路由", "CheckRoutes")}.get(state, ("连接", "Connect"))
+        connect = button(actions, caption, lambda: self.action(name, mode), True)
         stop = button(actions, "停止", lambda: self.action(name, "Stop"))
         connect.pack(side="left")
         stop.pack(side="left", padx=8)
@@ -184,7 +189,7 @@ class Manager:
         if self.creating:
             connect.config(state="disabled")
             stop.config(state="disabled")
-        if state in ("已连接", "操作进行中"):
+        if state in ("已连接", "操作进行中", "读取中"):
             connect.config(state="disabled")
         if state in ("未连接", "操作进行中", "Docker 未就绪", "读取中"):
             stop.config(state="disabled")
@@ -242,10 +247,12 @@ class Manager:
     def action(self, name, mode):
         if self.creating or name in self.processes:
             return
-        if mode == "Reconnect" and not messagebox.askokcancel(
-                "重新连接", f"结束 {name} 上一次失败的认证，再连接一次？已保存的账号密码会继续使用。",
-                default="cancel", parent=self.root):
-            return
+        if mode in ("Reconnect", "ReloadTunnel"):
+            prompt = (f"{name} 已登录，但本机转发未就绪。\n重新连接会中断当前会话，加载隧道配置并重新登录一次。"
+                      if mode == "ReloadTunnel" else f"结束 {name} 上一次失败的认证，再连接一次？")
+            if not messagebox.askokcancel("重新连接", prompt + "\n将复用已保存的账号密码，可能需要输入短信验证码。",
+                                          default="cancel", parent=self.root):
+                return
         if mode == "Stop" and not messagebox.askokcancel("停止连接", f"停止 {name} 将中断其业务连接。网卡和目标路由会保留。", parent=self.root):
             return
         try:
@@ -279,6 +286,8 @@ class Manager:
         for name, proc in list(self.processes.items()):
             if proc.poll() is not None:
                 del self.processes[name]
+                self.revision += 1
+                self.states.pop(name, None)
                 self.refresh()
         while not self.events.empty():
             kind, data, error = self.events.get()
@@ -349,7 +358,7 @@ class Manager:
         row = self.rows[name].copy() if name else {}
         gateway_text = w.gateway_text = tk.StringVar(value=row.get("gateway", ""))
         for i, (key, default) in enumerate([("实例名称", name or f"lab{number}"), ("VPN 网关（主机:端口）", row.get("gateway", "")),
-                                           ("目标 IP / CIDR", ", ".join(row.get("targets", []))), ("SSH 探针（IP:端口）", row.get("probe", "")),
+                                           ("目标 IP / CIDR", ", ".join(row.get("targets", []))),
                                            ("证书 SHA-256（可选）", row.get("pin", ""))], 1):
             label(box, key).grid(row=i, column=0, sticky="w", padx=(0, 15), pady=8)
             entry = ttk.Entry(box, width=39)
@@ -359,8 +368,8 @@ class Manager:
         entries[1].configure(textvariable=gateway_text)
         if name:
             entries[0].configure(state="readonly")
-            gateway_text.trace_add("write", lambda *_: entries[4].delete(0, "end"))
-        label(box, "多个目标用逗号分隔。单个 IP 默认使用其 22 端口作为探针。\n仅填写已独立核对的证书指纹；留空时使用正常证书校验。",
+            gateway_text.trace_add("write", lambda *_: entries[3].delete(0, "end"))
+        label(box, "多个目标用逗号分隔。登录时仅检查 VPN 隧道状态。\n仅填写已独立核对的证书指纹；留空时使用正常证书校验。",
               9, MUTED, justify="left").grid(row=6, columnspan=2, sticky="w", pady=10)
         def submit():
             if self.creating:
@@ -374,7 +383,6 @@ class Manager:
             if name:
                 unchanged = (config["gateway"] + ":" + str(config["port"]) == row["gateway"]
                              and config["allowed_cidrs"] == row["targets"]
-                             and f"{config['probe']['host']}:{config['probe']['port']}" == row["probe"]
                              and config.get("approved_certificate_sha256", "").lower() == row["pin"].lower())
                 if unchanged:
                     w.destroy()
