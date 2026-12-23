@@ -68,3 +68,23 @@ class ConnectionActions(unittest.TestCase):
         self.render(state="failed", authenticated=False, tunnel_started=False, requires_restart=True).invoke()
         self.confirm.assert_called_once()
         self.launch.assert_called_once_with("example", "Reconnect")
+
+    def test_periodic_refresh_waits_one_minute_and_replaces_previous_timer(self):
+        manager = self.manager
+        data = (manager.rows, {"example": "已连接"}, "", manager.revision)
+        manager.timer = "previous"
+        with patch.object(manager.root, "after_cancel") as cancel, patch.object(manager.root, "after") as after:
+            manager.events.put(("refresh", data, None))
+            manager.poll()
+            cancel.assert_called_once_with("previous")
+            after.assert_any_call(60_000, manager.refresh)
+
+    def test_proxy_toggle_refreshes_without_starting_a_connection(self):
+        self.render(data_plane_ready=True)
+        toggle = next(widget for frame in self.manager.left.winfo_children()
+                      for widget in frame.winfo_children() if isinstance(widget, tk.Checkbutton))
+        with patch.object(ui["proxy"], "set_enabled") as save, patch.object(self.manager, "refresh") as refresh:
+            toggle.invoke()
+            save.assert_called_once_with("example", False)
+            refresh.assert_called_once()
+        self.launch.assert_not_called()

@@ -32,6 +32,18 @@ function Invoke-UVPNDocker {
     if ($LASTEXITCODE -ne 0) { throw 'Docker operation failed. Check Docker Desktop and this profile.' }
 }
 
+function Update-UVPNProxyBypass([string]$Root) {
+    # Custom roots are separate from the desktop manager's profile directory.
+    if ($Root -ne $PSScriptRoot) { return }
+    $helper=Join-Path $PSScriptRoot '..\..\vpn_proxy.py'
+    if (-not (Test-Path -LiteralPath $helper)) { return }
+    $python=Join-Path $PSScriptRoot '..\..\.venv\Scripts\python.exe'
+    try {
+        & $python -B -X utf8 $helper
+        if ($LASTEXITCODE) { Write-Warning 'Proxy bypass sync failed. Refresh the desktop manager.' }
+    } catch { Write-Warning ('Proxy bypass sync failed: '+$_.Exception.Message) }
+}
+
 function Get-UVPNContainerState([string[]]$Compose) {
     $text = & docker @Compose exec -T vpn vpnctl status 2>$null
     if (-not $text) { throw 'VPN control is unavailable; check this profile container.' }
@@ -134,10 +146,15 @@ function Invoke-UVPNClient {
     $tunnelFile=Join-Path $directory ($tunnel+'.conf')
     $endpoint='127.0.0.1:'+([int]$metadata.udp_port)
     if ($Action -eq 'Init') { Write-Host ('Profile ready: '+$ProfileName); return }
-    if ($Action -eq 'Stop') { Invoke-UVPNDocker ($compose+@('stop','vpn')); return }
+    if ($Action -eq 'Stop') {
+        Invoke-UVPNDocker ($compose+@('stop','vpn'))
+        Update-UVPNProxyBypass $Root
+        return
+    }
     if ($Action -eq 'Remove') {
         $null=Invoke-UVPNGateway -Mode Uninstall -TunnelConfig $tunnelFile -Elevate
         Invoke-UVPNDocker ($compose+@('down'))
+        Update-UVPNProxyBypass $Root
         return
     }
     if ($Action -eq 'Status') {
@@ -164,6 +181,7 @@ function Invoke-UVPNClient {
         if (-not $expected -or $current.operation_in_progress) { throw 'Profile state changed. Refresh before continuing.' }
         if ($Action -ne 'CheckRoutes') {
             Invoke-UVPNDocker ($compose+@('stop','vpn'))
+            Update-UVPNProxyBypass $Root
             $running=$null
         }
     }
@@ -224,6 +242,7 @@ function Invoke-UVPNClient {
         }
     }
     Write-Host ('Windows routes ready. Profile: '+$ProfileName)
+    Update-UVPNProxyBypass $Root
 }
 
 if (-not $script:UVPNClientDotSourced) {

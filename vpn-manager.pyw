@@ -7,6 +7,7 @@ from tkinter import messagebox, ttk
 
 import vpn_backend as vpn
 import vpn_credentials as vault
+import vpn_proxy as proxy
 
 BLUE = "#3264ce"
 INK = "#192c48"
@@ -32,12 +33,15 @@ class Manager:
     def __init__(self, root):
         self.root = root
         root.title("UniVPN · 连接管理")
-        root.geometry("930x550")
-        root.minsize(790, 510)
+        # Reserve room for three target rows and the per-profile proxy switch.
+        height = 600 + round(320 * max(0, root.winfo_fpixels("1i") / 96 - 1))
+        root.geometry(f"930x{height}")
+        root.minsize(790, height)
         root.configure(bg=WHITE)
         root.option_add("*Font", (FONT, 10))
         self.rows = vpn.profiles()
         self.states = {}
+        self.proxy_error = ""
         self.active = next(iter(self.rows), None)
         self.processes = {}
         self.events = queue.Queue()
@@ -160,8 +164,20 @@ class Manager:
         target_text.insert("1.0", "\n".join(row["targets"]))
         target_text.configure(state="disabled")
         target_text.pack(fill="x")
+        bypass = tk.Frame(self.left, bg=WHITE)
+        bypass.pack(fill="x", pady=(8, 0))
+        automatic = tk.BooleanVar(value=proxy.enabled(name))
+        toggle = tk.Checkbutton(bypass, text="自动绕过系统代理", variable=automatic,
+                                command=lambda: self.toggle_proxy(name, automatic.get()),
+                                bg=WHITE, activebackground=WHITE, fg=INK, font=(FONT, 10))
+        toggle.pack(side="left")
+        if self.creating or name in self.processes:
+            toggle.config(state="disabled")
+        if automatic.get():
+            hint = "已覆盖目标网段" if state == "已连接" else "连接就绪后生效"
+            label(bypass, "同步失败" if self.proxy_error else hint, 9, MUTED).pack(side="left", padx=8)
         fields = tk.Frame(self.left, bg=WHITE)
-        fields.pack(fill="x", pady=12)
+        fields.pack(fill="x", pady=6)
         forwarding = {"已连接": "就绪", "待配路由": "缺少 Windows 路由",
                       "已登录": "未就绪，可重新连接以加载隧道配置"}
         for i, (key, value) in enumerate([("VPN 网关", row["gateway"]),
@@ -193,6 +209,18 @@ class Manager:
             connect.config(state="disabled")
         if state in ("未连接", "操作进行中", "Docker 未就绪", "读取中"):
             stop.config(state="disabled")
+
+    def toggle_proxy(self, name, enabled):
+        try:
+            proxy.set_enabled(name, enabled)
+        except (OSError, ValueError) as exc:
+            messagebox.showerror("无法保存代理设置", str(exc), parent=self.root)
+            self.detail()
+            return
+        self.revision += 1
+        self.detail()
+        self.footer.config(text="正在更新系统代理例外…")
+        self.refresh()
 
     def login_settings(self, name):
         try:
@@ -277,9 +305,10 @@ class Manager:
         def collect():
             rows = vpn.profiles()
             try:
-                return rows, vpn.status(rows), "", revision
+                states, warning = proxy.refresh(rows)
+                return rows, states, warning, revision
             except Exception as exc:
-                return rows, dict.fromkeys(rows, "状态未知"), str(exc), revision
+                return rows, dict.fromkeys(rows, "状态未知"), "状态读取失败：" + str(exc), revision
         self.worker("refresh", collect)
 
     def poll(self):
@@ -299,12 +328,13 @@ class Manager:
                         self.refresh()
                         continue
                     self.rows, self.states = rows, states
-                self.footer.config(text=("状态读取失败：" + error.splitlines()[0][:76]) if error else
+                    self.proxy_error = error
+                self.footer.config(text=error.splitlines()[0][:76] if error else
                                    f"{len(self.rows)} 个连接   ·   更新于 {datetime.now():%H:%M:%S}")
                 self.render()
                 if hasattr(self, "timer"):
                     self.root.after_cancel(self.timer)
-                self.timer = self.root.after(8000, self.refresh)
+                self.timer = self.root.after(60_000, self.refresh)
             else:
                 self.creating = False
                 self.revision += 1
