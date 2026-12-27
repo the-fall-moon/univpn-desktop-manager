@@ -24,6 +24,8 @@
 
 ## 从源码构建
 
+本仓库的 `main` 分支只保留原生 Windows 版本和旧配置导入功能。要核对已发布安装包的构建源码，请查看对应的 [v2.0.0-preview.5 标签](https://github.com/the-fall-moon/univpn-desktop-manager/tree/v2.0.0-preview.5)。
+
 使用 Windows x64、PowerShell 7、CPython 3.12 或更新版本（含 Tk）、Go 1.26 或更新版本和 NSIS 3.13。在仓库根目录运行以下命令。
 
 ```powershell

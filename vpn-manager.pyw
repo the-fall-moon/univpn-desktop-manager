@@ -6,17 +6,12 @@ import threading
 import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
-NATIVE = getattr(sys, "frozen", False) or "--native" in sys.argv
-if NATIVE:
-    import vpn_native as vpn
-    from vpn_tray import Tray
-else:
-    import vpn_backend as vpn
 import vpn_credentials as vault
+import vpn_native as vpn
 import vpn_proxy as proxy
+from vpn_tray import Tray
 
-TITLE = "UniVPN Desktop 2 · 连接管理" if NATIVE else "UniVPN · 连接管理"
-vault_target = vpn.vault_target if NATIVE else vault.vault_target
+TITLE = "UniVPN Desktop 2 · 连接管理"
 BLUE = "#3264ce"
 INK = "#192c48"
 MUTED = "#586d84"
@@ -42,11 +37,9 @@ class Manager:
         self.root = root
         root.title(TITLE)
         # Reserve room for three target rows and the per-profile proxy switch.
-        height = 600 + round(320 * max(0, root.winfo_fpixels("1i") / 96 - 1))
-        if NATIVE:
-            height += 44
+        height = 644 + round(320 * max(0, root.winfo_fpixels("1i") / 96 - 1))
         root.geometry(f"930x{height}")
-        root.minsize(870 if NATIVE else 790, height)
+        root.minsize(870, height)
         root.configure(bg=WHITE)
         root.option_add("*Font", (FONT, 10))
         self.rows = vpn.profiles()
@@ -64,12 +57,11 @@ class Manager:
 
         head = tk.Frame(root, bg="#254c97", padx=24, pady=13)
         head.pack(fill="x")
-        label(head, "UniVPN Desktop 2" if NATIVE else "UniVPN", 19, WHITE, True).pack(side="left")
+        label(head, "UniVPN Desktop 2", 19, WHITE, True).pack(side="left")
         label(head, "连接管理", 12, "#dce7ff").pack(side="left", padx=18)
-        if NATIVE:
-            root.bind("<Control-i>", lambda _event: self.import_old())
-            self.close_settings = button(head, "关闭偏好", lambda: self.tray.choose(settings=True))
-            self.close_settings.pack(side="right")
+        root.bind("<Control-i>", lambda _event: self.import_old())
+        self.close_settings = button(head, "关闭偏好", lambda: self.tray.choose(settings=True))
+        self.close_settings.pack(side="right")
         bar = tk.Frame(root, bg=PALE, padx=18, pady=7)
         bar.pack(side="bottom", fill="x")
         self.footer = label(bar, "读取本机状态…", 9, MUTED)
@@ -113,14 +105,13 @@ class Manager:
         self.render()
         self.refresh()
         root.after(180, self.poll)
-        if NATIVE:
-            requested = vpn.initial_labs([arg for arg in sys.argv[1:] if arg != "--elevated"])
-            if requested:
-                root.after(350, lambda: self.connect_labs(requested))
+        requested = vpn.initial_labs([arg for arg in sys.argv[1:] if arg != "--elevated"])
+        if requested:
+            root.after(350, lambda: self.connect_labs(requested))
 
     def state(self, name):
         if name in self.processes:
-            if NATIVE and self.processes[name].mode == "Connect":
+            if self.processes[name].mode == "Connect":
                 return "等待验证码" if vpn.state(self.rows[name]) == "等待验证码" else "登录中"
             return "操作进行中"
         if "error" in self.rows[name]:
@@ -162,7 +153,7 @@ class Manager:
         name = self.active
         if not name:
             label(self.left, "没有匹配的连接" if self.rows else "尚无 VPN 连接", 16, bold=True).pack(anchor="w")
-            if NATIVE and not self.rows:
+            if not self.rows:
                 label(self.left, "选择「新建连接」添加网关。\n按 Ctrl+I 可以从旧版安装目录导入连接。", 10, MUTED,
                       justify="left").pack(anchor="w", pady=12)
             return
@@ -203,25 +194,18 @@ class Manager:
             label(bypass, "同步失败" if self.proxy_error else hint, 9, MUTED).pack(side="left", padx=8)
         fields = tk.Frame(self.left, bg=WHITE)
         fields.pack(fill="x", pady=6)
-        forwarding = {"已连接": "就绪", "待配路由": "缺少 Windows 路由",
-                      "已登录": "未就绪，可重新连接以加载隧道配置"}
+        forwarding = {"已连接": "就绪", "待配路由": "缺少 Windows 路由"}
+        protocols = {"Auto": "连接前自动检查", "V1": "UniVPN v1 · 支持短信",
+                     "Legacy": "Legacy · 短信验证（预览）"}
         details = [("VPN 网关", row["gateway"]), ("本机转发", forwarding.get(state, "未就绪")),
-                   ("本机隧道 IP", row["client"])]
-        if NATIVE:
-            version = row["protocol"]
-            details.extend([("Windows 网卡", "UV2-" + name),
-                            ("协议", {"Auto": "连接前自动检查", "V1": "UniVPN v1 · 支持短信",
-                                    "Legacy": "Legacy · 短信验证（预览）"}[version])])
-        else:
-            details.append(("WireGuard 网卡", "univpn-" + name))
+                   ("本机隧道 IP", row["client"]), ("Windows 网卡", "UV2-" + name),
+                   ("协议", protocols[row["protocol"]])]
         for i, (key, value) in enumerate(details):
             label(fields, key, 10, MUTED).grid(row=i, column=0, sticky="w", pady=4, padx=(0, 16))
             label(fields, value, 10).grid(row=i, column=1, sticky="w")
         actions = tk.Frame(self.left, bg=WHITE)
         actions.pack(fill="x", pady=4)
-        caption, mode = {"认证失败": ("重新连接", "Reconnect"),
-                         "已登录": ("重新连接", "ReloadTunnel"),
-                         "待配路由": ("检查路由", "CheckRoutes")}.get(state, ("连接", "Connect"))
+        caption, mode = ("检查路由", "CheckRoutes") if state == "待配路由" else ("连接", "Connect")
         connect = button(actions, caption, lambda: self.action(name, mode), True)
         stop = button(actions, "停止", lambda: self.action(name, "Stop"))
         connect.pack(side="left")
@@ -231,29 +215,15 @@ class Manager:
         delete = button(actions, "删除", lambda: self.delete(name))
         delete.config(fg="#993c38")
         delete.pack(side="left", padx=8)
-        if NATIVE:
-            check = button(actions, "检查网关", lambda: self.check_gateway(name))
-            check.pack(side="left")
-            if self.creating or name in self.processes:
-                check.config(state="disabled")
-            if state in ("等待验证码", "登录中", "状态未知"):
-                connect.config(state="disabled")
-            if state == "状态未知":
-                stop.config(state="disabled")
-            if name in self.processes:
-                edit.config(state="disabled")
-                delete.config(state="disabled")
-                if not vpn._event(row, "live"):
-                    stop.config(state="disabled")
-        if state == "操作进行中" or self.creating:
-            for control in (edit, delete):
+        check = button(actions, "检查网关", lambda: self.check_gateway(name))
+        check.pack(side="left")
+        if self.creating or name in self.processes:
+            for control in (check, edit, delete):
                 control.config(state="disabled")
-        if self.creating:
+        if self.creating or state in ("等待验证码", "登录中", "状态未知", "已连接", "操作进行中", "读取中"):
             connect.config(state="disabled")
-            stop.config(state="disabled")
-        if state in ("已连接", "操作进行中", "读取中"):
-            connect.config(state="disabled")
-        if state in ("未连接", "操作进行中", "Docker 未就绪", "读取中"):
+        if (self.creating or state in ("未连接", "操作进行中", "读取中", "状态未知")
+                or (name in self.processes and not vpn._event(row, "live"))):
             stop.config(state="disabled")
 
     def import_old(self):
@@ -317,7 +287,7 @@ class Manager:
     def login_settings(self, name):
         try:
             folder = vpn.profile_dir(name)
-            target = vault_target(folder)
+            target = vpn.vault_target(folder)
             saved = vault.read(target)
             account = saved["UserName"] if saved else ""
             del saved
@@ -343,7 +313,7 @@ class Manager:
               9, MUTED, justify="left").grid(row=3, columnspan=2, sticky="w", pady=14)
         def apply(remove=False):
             try:
-                if vault_target(folder) != target:
+                if vpn.vault_target(folder) != target:
                     raise ValueError("连接配置已变化，请重新打开登录设置。")
                 if remove:
                     if not messagebox.askyesno("清除登录信息", f"清除 {name} 保存的账号密码？", parent=w, default="no"):
@@ -365,23 +335,16 @@ class Manager:
         (password if account else user).focus_set()
 
     def action(self, name, mode):
-        if self.creating or (name in self.processes and not (NATIVE and mode == "Stop" and self.processes[name].mode == "Connect")):
+        if self.creating or (name in self.processes and not (mode == "Stop" and self.processes[name].mode == "Connect")):
             return
-        if mode in ("Reconnect", "ReloadTunnel"):
-            prompt = (f"{name} 已登录，但本机转发未就绪。\n重新连接会中断当前会话，加载隧道配置并重新登录一次。"
-                      if mode == "ReloadTunnel" else f"结束 {name} 上一次失败的认证，再连接一次？")
-            if not messagebox.askokcancel("重新连接", prompt + "\n将复用已保存的账号密码，可能需要输入短信验证码。",
-                                          default="cancel", parent=self.root):
-                return
         if mode == "Stop":
-            impact = "将释放本次创建的网卡与路由，保留连接设置。" if NATIVE else "网卡和目标路由会保留。"
+            impact = "将释放本次创建的网卡与路由，保留连接设置。"
             if not messagebox.askokcancel("停止连接", f"停止 {name} 将中断其业务连接。" + impact, parent=self.root):
                 return
             self.pending.clear()
         try:
             self.processes[name] = vpn.terminal(name, mode)
-            if NATIVE:
-                self.revision += 1
+            self.revision += 1
             self.render()
         except Exception as exc:
             messagebox.showerror("操作失败", str(exc), parent=self.root)
@@ -411,7 +374,7 @@ class Manager:
     def poll(self):
         if self.tray:
             self.tray.process_pending()
-        if NATIVE and getattr(self, "batch_event", None) and vpn.batch_requested(self.batch_event):
+        if getattr(self, "batch_event", None) and vpn.batch_requested(self.batch_event):
             self.connect_labs()
         for name, proc in list(self.processes.items()):
             if proc.poll() is not None:
@@ -419,14 +382,14 @@ class Manager:
                 self.revision += 1
                 self.states.pop(name, None)
                 self.refresh()
-                if NATIVE and proc.error:
+                if proc.error:
                     if self.pending:
                         if not messagebox.askokcancel(name + " · 未完成", proc.error +
                                 f"\n是否跳过 {name}，继续连接 {self.pending[0]}？", default="cancel", parent=self.root):
                             self.pending.clear()
                     else:
                         messagebox.showwarning(name + " · 未完成", proc.error, parent=self.root)
-            elif NATIVE and proc.mode == "Connect":
+            elif proc.mode == "Connect":
                 phase = vpn.state(self.rows[name])
                 if self.states.get(name) != phase:
                     self.states[name] = phase
@@ -471,7 +434,7 @@ class Manager:
                     messagebox.showerror("操作未完成", error, parent=self.root if kind == "delete" else self.dialog)
                 else:
                     if kind == "delete":
-                        notice = "已清除本版登录凭据。配置已归档到" if NATIVE else "配置和密钥已归档到"
+                        notice = "已清除本版登录凭据。配置已归档到"
                         messagebox.showinfo("连接已删除", f"{notice}\n{data}", parent=self.root)
                     else:
                         self.dialog.destroy()
@@ -487,7 +450,7 @@ class Manager:
     def delete(self, name):
         if self.creating or name in self.processes:
             return
-        notice = ("配置将归档，本版保存的登录凭据会清除，旧版不受影响。" if NATIVE else "配置和密钥会保存在归档目录。")
+        notice = "配置将归档，本版保存的登录凭据会清除，旧版不受影响。"
         if not messagebox.askyesno("删除连接", f"删除 {name}？\n\n这会中断该实例的连接，移除其网卡和路由，并将其从列表移除。" + notice, default="no", parent=self.root):
             return
         self.creating = True
@@ -565,7 +528,7 @@ class Manager:
 
 if __name__ == "__main__":
     ctypes.windll.user32.SetProcessDPIAware()
-    if NATIVE and "--self-test" in sys.argv:
+    if "--self-test" in sys.argv:
         import subprocess
         try:
             window = tk.Tk()
@@ -578,31 +541,28 @@ if __name__ == "__main__":
         except Exception:
             sys.exit(1)
         sys.exit(0)
-    if NATIVE:
-        vpn.elevate_manager()
-    mutex_name = "Local\\UniVPNDesktop2Manager" if NATIVE else "Local\\UniVPNGatewayManager"
+    vpn.elevate_manager()
+    mutex_name = "Local\\UniVPNDesktop2Manager"
     mutex = ctypes.windll.kernel32.CreateMutexW(None, False, mutex_name)
     if ctypes.windll.kernel32.GetLastError() == 183:
         hwnd = ctypes.windll.user32.FindWindowW(None, TITLE)
         if hwnd:
             ctypes.windll.user32.ShowWindow(hwnd, 9)
             ctypes.windll.user32.SetForegroundWindow(hwnd)
-        if NATIVE and vpn.initial_labs([arg for arg in sys.argv[1:] if arg != "--elevated"]) == ["lab1","lab2"]:
+        if vpn.initial_labs([arg for arg in sys.argv[1:] if arg != "--elevated"]) == ["lab1","lab2"]:
             vpn.request_batch()
     else:
         root = tk.Tk()
         if getattr(sys, "frozen", False):
             root.iconbitmap(default=str(vpn.BIN / "uni.ico"))
         manager = Manager(root)
-        if NATIVE:
-            manager.batch_event = vpn.batch_event()
+        manager.batch_event = vpn.batch_event()
         root.protocol("WM_DELETE_WINDOW", lambda: None if manager.creating else root.destroy())
-        if NATIVE:
-            try:
-                manager.tray = Tray(root, vpn.BIN / "uni.ico", vpn.ROOT / "window.json", lambda: manager.creating)
-            except OSError:
-                manager.close_settings.config(state="disabled")
-                messagebox.showwarning("托盘不可用", "本次启动未能注册 Windows 托盘图标，关闭窗口将退出管理器。", parent=root)
+        try:
+            manager.tray = Tray(root, vpn.BIN / "uni.ico", vpn.ROOT / "window.json", lambda: manager.creating)
+        except OSError:
+            manager.close_settings.config(state="disabled")
+            messagebox.showwarning("托盘不可用", "本次启动未能注册 Windows 托盘图标，关闭窗口将退出管理器。", parent=root)
         try:
             root.mainloop()
         finally:

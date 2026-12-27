@@ -1,4 +1,4 @@
-"""Input validation shared by the native and container editions."""
+"""Network configuration validation for native and imported profiles."""
 import ipaddress
 import os
 from pathlib import Path

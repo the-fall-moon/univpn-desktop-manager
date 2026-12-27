@@ -1,4 +1,4 @@
 pyinstaller==6.22.3
 pyinstaller-hooks-contrib==2026.11
-pywin32-ctypes==0.2.3
+-r ../requirements.txt
 setuptools==84.2.1

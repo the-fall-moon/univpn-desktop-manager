@@ -39,7 +39,7 @@ try {
     if ($LASTEXITCODE) { throw 'Check Python x64, Tk, and requirements-build.txt.' }
     & $pythonExe -B -m unittest discover -q
     if ($LASTEXITCODE) { throw 'Python regression tests failed.' }
-    & $pythonExe -B -m PyInstaller --noconfirm --log-level WARN --onedir --windowed --noupx --name UniVPN-Manager --icon $icon --specpath $work --distpath $work --workpath "$work\pyi" --exclude-module vpn_backend --exclude-module cryptography --collect-submodules win32ctypes .\vpn-manager.pyw
+    & $pythonExe -B -m PyInstaller --noconfirm --log-level WARN --onedir --windowed --noupx --name UniVPN-Manager --icon $icon --specpath $work --distpath $work --workpath "$work\pyi" --collect-submodules win32ctypes .\vpn-manager.pyw
     if ($LASTEXITCODE) { throw 'PyInstaller build failed.' }
     $licenses = (New-Item -ItemType Directory -Path "$stage\licenses" -Force).FullName
     Copy-Item -LiteralPath '.\LICENSE' -Destination "$stage\LICENSE.txt"

@@ -102,7 +102,7 @@ class NativeProfiles(unittest.TestCase):
     def test_native_window_uses_both_protocols(self):
         native.create("lab1", self.config)
         native.create("lab2", dict(self.config,allowed_cidrs=["203.0.113.0/24"]))
-        with patch.object(sys, "argv", ["vpn-manager.pyw","--native"]):
+        with patch.object(sys, "argv", ["vpn-manager.pyw"]):
             ui=runpy.run_path(str(Path(__file__).with_name("vpn-manager.pyw")))
         root=tk.Tk()
         self.addCleanup(root.destroy)

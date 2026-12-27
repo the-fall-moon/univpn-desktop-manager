@@ -14,7 +14,7 @@ import vpn_tray
 
 def exercise_tray_messages():
     """Run the real Win32 window procedure while Tk owns the message loop."""
-    with patch.object(sys, "argv", ["vpn-manager.pyw", "--native"]):
+    with patch.object(sys, "argv", ["vpn-manager.pyw"]):
         ui = runpy.run_path(str(Path(__file__).with_name("vpn-manager.pyw")))
     root = tk.Tk()
     root.attributes("-alpha", 0)

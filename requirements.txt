@@ -1,2 +1,1 @@
-cryptography>=44,<50
 pywin32-ctypes==0.2.3
