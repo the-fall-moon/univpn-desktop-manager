@@ -9,6 +9,13 @@
 .env
 .env.*
 .venv/
+.venv-win/
 __pycache__/
 *.py[cod]
 *.lnk
+/dist/
+/windows/bin/
+/windows/build/
+/windows/engine/*.exe
+/windows/engine/*.dll
+/windows/engine/*.test

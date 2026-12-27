@@ -1,67 +1,41 @@
-# UniVPN Desktop Manager
+# UniVPN Desktop 2
 
-Windows 多实例 UniVPN 桌面管理器。每个连接使用独立的 Docker Compose 项目、WireGuard 密钥和目标路由。主窗口展示登录状态、本机转发状态、VPN 网关、目标 IP 或 CIDR 及本机隧道地址。
+在 Windows 上管理多个 UniVPN 连接。每条连接使用独立网卡和目标路由，浏览器、SSH 等应用可直接使用目标 IP。主界面显示登录状态、转发状态、网关和目标网段。
 
-## 安装
+**[下载 Windows x64 安装包](https://github.com/the-fall-moon/univpn-desktop-manager/releases/download/v2.0.0-preview.5/UniVPN-Desktop-2.0.0-preview.5-x64-Setup.exe)** · [校验文件](https://github.com/the-fall-moon/univpn-desktop-manager/releases/download/v2.0.0-preview.5/UniVPN-Desktop-2.0.0-preview.5-x64-Setup.exe.sha256) · [发行说明](https://github.com/the-fall-moon/univpn-desktop-manager/releases/tag/v2.0.0-preview.5) · [安装和使用说明](windows/README.md)
 
-在 Windows x64 上准备带 Tcl/Tk 的 Python 3.13 或更新版本，以及使用 WSL 2 Linux 容器后端的 Docker Desktop。终端应能运行 `docker info` 和 `docker compose version`。首次创建实例时，启动器会核验 Windows WireGuard，并在需要时请求管理员授权安装。
+适用于 Windows 10 / 11 x64，安装包自带桌面运行时、原生网络引擎和 Wintun。无需另装 Docker、WSL、Python、WireGuard 或官方 UniVPN 客户端。启动管理器时需要管理员授权。安装程序和自研程序未进行商业代码签名，Wintun DLL 使用官方签名版本。
+
+## 使用
+
+1. 安装后打开桌面上的 **UniVPN Desktop 2**。普通入口不会自动登录。
+2. 点击「新建连接」，填写网关和目标 IPv4 地址或网段。使用系统信任链或经独立核实的证书指纹。「检查网关」可在登录前检查证书和协议。
+3. 点击「连接」，按本机终端提示输入账号、密码和短信验证码。可在「登录设置」把账号密码保存到 Windows 凭据管理器。验证码仅用于本次认证。
+4. 认证和隧道启动成功后即可判定已登录。Windows 路由就绪后显示已连接，不要求特定业务主机在线。手动停止或失败后不会自动重拨。
+
+「自动绕过系统代理」按在线连接合并和撤回目标例外，保留原有条目。切换开关立即同步，平时每 60 秒同步一次。最小化到托盘后可单击图标还原，或右键选择「打开管理器」。退出管理器会保留隧道，下一次打开时恢复代理同步。
+
+## 版本与迁移
+
+- **v2.0.0-preview.5** 修复了托盘回调可能导致管理器退出的问题。升级时可保留现有隧道，退出旧窗口后再从桌面打开新版。
+- v1 与 Legacy 的短信登录均已在特定网关验证。已在 Windows 11 x64 上验证两条隧道同时在线、目标路由分流和独立代理例外。不同固件及终端合规策略仍需分别验证。
+- **[Docker 兼容版分支](https://github.com/the-fall-moon/univpn-desktop-manager/tree/dev/docker-backup)** 保留原有 Docker Gateway 与 WireGuard 部署。使用 `git clone --branch dev/docker-backup --single-branch https://github.com/the-fall-moon/univpn-desktop-manager.git` 获取该版本。请勿同时启用新旧版中目标冲突的连接。
+- 原生管理器中按 **Ctrl+I** 可从原安装根目录或 `full\univpn\private` 导入配置。导入不会覆盖同名实例、复制 WireGuard 私钥或启动连接。请妥善保管旧版的配置与密钥。
+
+## 从源码构建
+
+使用 Windows x64、PowerShell 7、CPython 3.12 或更新版本（含 Tk）、Go 1.26 或更新版本和 NSIS 3.13。在仓库根目录运行以下命令。
 
 ```powershell
-git clone https://github.com/the-fall-moon/univpn-desktop-manager.git
-cd univpn-desktop-manager
-powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\setup.ps1 -DesktopShortcuts
-.\start-manager.cmd
+python -m venv .venv-win
+.\.venv-win\Scripts\python.exe -m pip install -r .\windows\requirements-build.txt
+pwsh -NoProfile -File .\windows\build.ps1 -Python .\.venv-win\Scripts\python.exe
 ```
 
-安装器会在仓库内创建 `.venv`；省略 `-DesktopShortcuts` 即可跳过创建桌面快捷方式。使用指定 Python 时，可向安装器传入 `-Python "C:\path\to\python.exe"`。请将克隆目录保存在固定位置，桌面快捷方式和已安装的 WireGuard 服务会引用此目录。
+构建脚本验证 Wintun 的摘要和发布者，运行 Python、Go 测试及打包自检，在 `dist/` 生成安装程序与 SHA-256 清单。可用 `-MakeNSIS` 指定编译器路径，`-WintunZip` 指向官方 0.14.1 压缩包。
 
-## 建立第一个连接
+真实网卡测试需在管理员终端进入 `windows/engine`，运行 `go test -c -o UniVPN-Adapter-Test.exe .`，将已验证的官方 x64 `wintun.dll` 放在测试程序旁。设置 `$env:UVPN_TEST_WINTUN='1'` 后运行 `.\UniVPN-Adapter-Test.exe '-test.run=^TestTwoLocalAdapters$' '-test.v'`。该测试只使用两条临时文档地址路由，退出时释放网卡。
 
-1. 在主窗口点击 **新建连接**，填写实例名、网关地址及端口、允许访问的目标 IP 或 CIDR。多个目标用逗号分隔。
-2. 仅在独立核对网关证书后填写可选的 SHA-256 指纹。留空时使用正常证书校验。
-3. 选中实例并点击 **连接**。按终端提示输入 VPN 账号、密码及短信验证码，并确认首次创建专属网卡的授权请求。
-4. 需要记住账号密码时，在 **登录设置** 中保存。管理器使用当前 Windows 用户的凭据管理器，并把凭据绑定到实例、网关和证书设置。下次连接会尝试使用已存凭据，网关要求短信认证时仍需在终端输入当次验证码。
+## 来源与许可
 
-## 日常使用
-
-认证通过、引擎正常运行且 VPN 隧道启动后，管理器显示 **已登录**。本机转发和目标路由就绪后显示 **已连接**。目标范围用于限制路由和转发，登录和后台健康检查均无需访问指定 SSH 主机。服务器自身的可用性需要另行确认。
-
-旧版实例可复用已有配置和密钥。若一直显示 **已登录** 且本机转发未就绪，点击 **重新连接** 并确认即可加载新的转发逻辑。仅查看状态或取消确认不会重启实例。
-
-| 操作 | 行为 |
-| --- | --- |
-| 编辑 | 修改网关、目标或证书指纹。确认后释放该实例的连接，保留密钥，重新连接后使用新配置。 |
-| 停止 | 停止选中实例的容器。专属网卡和路由保留，目标流量可能仍指向该入口。 |
-| 重新连接 | 本机转发未就绪或上次认证失败且要求重启时，确认后只重启选中实例并登录一次。若已停止、转发已恢复或正在等待验证码，启动器会取消此次重连。 |
-| 检查路由 | 隧道已登录且容器转发就绪，但 Windows 缺少目标路由时，检查专属网卡和路由。若网卡服务不存在则请求安装，保留现有登录。 |
-| 删除 | 释放专属网卡及 Compose 项目，将配置和密钥移至本地 `archived-profiles/`，清除该实例保存的登录凭据。 |
-| 重启后连接 | 在管理器中按需连接，或用 **UniVPN - Connect Labs** 快捷方式依次连接名为 `lab1`、`lab2` 的已有实例。 |
-
-若看到 `native_authentication_failed`，表示厂商引擎在认证完成前结束了尝试。该状态本身无法判定密码是否错误。只有网关返回待短信验证状态后，终端才会要求输入验证码。
-
-## 自动绕过系统代理
-
-每个实例的连接详情都有 **自动绕过系统代理** 开关，默认开启。实例显示 **已连接** 后，管理器将目标 IPv4 和网段加入当前 Windows 用户的系统代理例外。单个地址保持原样，`10.0.0.0/8` 对应 `10.*`，`192.0.2.0/25` 则精确展开为 128 个地址。规则适用于使用系统代理的应用，独立代理、环境变量、PAC 脚本和 Clash TUN 模式可能另有路由规则。
-
-停止、删除或取消勾选会撤回该实例独有的例外。多个实例共用的条目会保留到最后一个使用者退出。Clash 或用户已经配置的例外会保留，包括范围更大的通配符。管理器保持系统代理开关、代理服务器地址和 Clash 配置文件不变。
-
-管理器每次刷新完成后，等待 **60 秒** 再自动同步连接状态和代理例外。勾选或取消 **自动绕过系统代理** 会立即触发同步。手动刷新、连接和停止也会触发更新，包括通过桌面顺序连接脚本或默认目录下的命令行执行的操作。
-
-关闭管理窗口会保留运行中的连接及其例外。如果在窗口关闭后直接退出 Docker 或异常关机，请重新打开管理器并在 Docker 可用时刷新，以清理过期条目。
-
-## 源码与本地数据
-
-| 文件 | 用途 |
-| --- | --- |
-| `vpn-manager.pyw` | Tkinter 界面、连接管理和登录设置 |
-| `vpn_backend.py` | 实例生命周期、Docker 状态及 Windows 路由 |
-| `vpn_proxy.py` | 根据各实例开关和连接状态合并 Windows 系统代理例外，在 `full/univpn/private/` 中记录管理器新增的条目和开关状态 |
-| `vpn_credentials.py`、`vpn_login_bridge.py` | Windows 凭据读写及向本机容器交接登录请求 |
-| `full/univpn/` | Full 版 Windows 配置生成、WireGuard 配置和互动登录 |
-| `connect-labs.ps1` | 顺序连接两个预设名称的实例 |
-
-每个新克隆从空实例列表开始。运行时的 `full/univpn/private/` 和 `archived-profiles/` 包含专属密钥，已列入 Git 忽略规则。请妥善保管其备份。同一台电脑的多个检出共享 Docker 项目名及 Windows 服务名，在不同检出中创建实例时应使用不同名称。
-
-## 上游与许可证
-
-Windows 启动器源于 JavaZeroo 的 UniVPN Docker Gateway，配套运行镜像为 `javazero/univpn-docker-gateway:0.4.0-full`。本仓库于 2026-12-01 整理，增加桌面管理器，并修改了上游启动器的日志压缩设置、可选凭据登录及认证错误提示。厂商运行组件由上游流程获取，适用其各自许可。[上游项目](https://github.com/JavaZeroo/univpn-docker-gateway) · [GPL v3 许可证](LICENSE)
+本项目为独立实现，未经厂商背书。原桌面管理器基于 [UniVPN Docker Gateway](https://github.com/JavaZeroo/univpn-docker-gateway) 发展。自研代码采用 [GPL v3](LICENSE)。原生引擎和第三方组件的来源见[使用说明](windows/README.md#来源)及[第三方许可](windows/licenses/)。安装包也包含运行时和驱动许可。

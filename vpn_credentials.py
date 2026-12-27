@@ -8,8 +8,6 @@ import sys
 
 from win32ctypes.pywin32 import pywintypes, win32cred
 
-import vpn_backend as vpn
-
 
 def identity(folder):
     config = json.loads((folder / "vpn.json").read_text("utf-8-sig"))
@@ -65,6 +63,8 @@ def decode_password(blob):
 
 
 def saved_login(folder):
+    import vpn_backend as vpn
+
     if folder.resolve() != vpn.profile_dir(folder.name).resolve():
         raise ValueError("Unknown profile")
     target = vault_target(folder)

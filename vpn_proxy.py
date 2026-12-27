@@ -6,7 +6,10 @@ import msvcrt
 import sys
 import winreg
 
-import vpn_backend as vpn
+if getattr(sys, "frozen", False) or "--native" in sys.argv:
+    import vpn_native as vpn
+else:
+    import vpn_backend as vpn
 
 INTERNET = r"Software\Microsoft\Windows\CurrentVersion\Internet Settings"
 DISABLED = "proxy-bypass.disabled"
