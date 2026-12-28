@@ -693,11 +693,11 @@ class Manager:
             self.dialog.lift()
             return
         w = self.dialog = tk.Toplevel(self.root, bg=WHITE)
+        w.withdraw()
         heading = f"编辑连接 · {name}" if name else "新建 lab 连接"
         w.title("UniVPN · " + heading)
         w.transient(self.root)
         w.resizable(False, False)
-        w.grab_set()
         box = tk.Frame(w, bg=WHITE, padx=24, pady=20)
         box.pack()
         label(box, heading, 17, bold=True).grid(row=0, columnspan=2, sticky="w", pady=(0, 16))
@@ -759,7 +759,7 @@ class Manager:
         self.save_button = button(box, "保存修改" if name else "创建连接", submit, True)
         self.save_button.grid(row=7, column=1, sticky="e", pady=(6, 0))
         w.protocol("WM_DELETE_WINDOW", lambda: None if self.creating else w.destroy())
-        entries[1].focus_set()
+        center_dialog(w, self.root, entries[1])
 
 
 if __name__ == "__main__":

@@ -6,8 +6,8 @@ Unicode True
 
 !define PRODUCT "UniVPN Desktop 2"
 !define VERSION "2.0.0-preview.${PREVIEW}"
-; Keep the refreshed preview.5 separate from the original installation.
-!define APPDIR "$INSTDIR\app-${VERSION}-r2"
+; Keep active tunnels in previous preview.5 builds running during an upgrade.
+!define APPDIR "$INSTDIR\app-${VERSION}-r3"
 !define UNKEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\UniVPNDesktop2"
 !include "${DELETE_LIST}"
 Name "UniVPN Desktop 2.0 · 原生 Windows 版"
@@ -70,7 +70,6 @@ Section
         Abort "文件安装失败，请关闭运行中的管理器后重试。"
     WriteUninstaller "$INSTDIR\Uninstall.exe"
     CreateShortcut "$DESKTOP\UniVPN Desktop 2.lnk" "${APPDIR}\UniVPN-Manager.exe"
-    CreateShortcut "$DESKTOP\UniVPN 2 - 顺序连接.lnk" "${APPDIR}\UniVPN-Manager.exe" "--labs"
     CreateDirectory "$SMPROGRAMS\UniVPN Desktop 2"
     CreateShortcut "$SMPROGRAMS\UniVPN Desktop 2\UniVPN Desktop 2.lnk" "${APPDIR}\UniVPN-Manager.exe"
     CreateShortcut "$SMPROGRAMS\UniVPN Desktop 2\卸载.lnk" "$INSTDIR\Uninstall.exe"
@@ -104,7 +103,6 @@ FunctionEnd
 
 Section "Uninstall"
     Delete "$DESKTOP\UniVPN Desktop 2.lnk"
-    Delete "$DESKTOP\UniVPN 2 - 顺序连接.lnk"
     Delete "$SMPROGRAMS\UniVPN Desktop 2\UniVPN Desktop 2.lnk"
     Delete "$SMPROGRAMS\UniVPN Desktop 2\卸载.lnk"
     RMDir "$SMPROGRAMS\UniVPN Desktop 2"
@@ -113,6 +111,7 @@ Section "Uninstall"
     !insertmacro RemovePreviousPreview 3
     !insertmacro RemovePreviousPreview 4
     !insertmacro RemovePreviousPreview 5
+    !insertmacro RemovePreviousPreview 5-r2
     !insertmacro RemovePreviousPreview 6
     ; Previews 1 and 2 used the same payload layout at the root.
     ${If} ${FileExists} "$INSTDIR\UniVPN-Manager.exe"

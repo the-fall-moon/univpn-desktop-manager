@@ -18,7 +18,7 @@
 ## 版本与迁移
 
 - **v2.0.0-preview.5** 本次更新沿用原版下载地址和文件名。请重新下载并比对最新校验值，安装后退出旧管理器并保留连接，再从桌面打开新版。
-- 登录和短信验证改为图形窗口，与「登录设置」一样居中显示在管理器上方。连接失败会单独弹窗显示原因。
+- 安装时只在桌面创建「UniVPN Desktop 2」快捷方式。新建和编辑连接、登录设置、账号密码及短信验证窗口均在当前管理器上方居中打开。连接失败会单独弹窗显示原因。
 - [网关证书核对窗口](windows/README.md#新电脑提示证书签发机构不受信任)新增「采用此指纹」。通过可信渠道核对完整 SHA-256 后可直接确认，也可粘贴指纹比对。两种方式都要复检成功才会保存。
 - v1 与 Legacy 的短信登录均已在特定网关验证。已在 Windows 11 x64 上验证两条隧道同时在线、目标路由分流和独立代理例外。不同固件及终端合规策略仍需分别验证。
 - **[Docker 兼容版分支](https://github.com/the-fall-moon/univpn-desktop-manager/tree/dev/docker-backup)** 保留原有 Docker Gateway 与 WireGuard 部署。使用 `git clone --branch dev/docker-backup --single-branch https://github.com/the-fall-moon/univpn-desktop-manager.git` 获取该版本。请勿同时启用新旧版中目标冲突的连接。

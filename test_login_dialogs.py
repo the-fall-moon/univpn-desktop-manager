@@ -3,6 +3,7 @@ import io
 from pathlib import Path
 import runpy
 import subprocess
+from tempfile import TemporaryDirectory
 import tkinter as tk
 from tkinter import ttk
 from types import SimpleNamespace
@@ -52,6 +53,21 @@ class LoginDialogs(unittest.TestCase):
                 panel = next(w for w in self.root.winfo_children() if isinstance(w, tk.Toplevel))
                 self.assert_centered(panel)
                 panel.destroy()
+
+    def test_connection_dialog_follows_parent(self):
+        with TemporaryDirectory() as folder, patch.object(vpn, "PRIVATE", Path(folder)):
+            for pos in ("+42+36", "+175+98"):
+                self.root.geometry(pos)
+                self.root.update_idletasks()
+                self.app.add.invoke()
+                self.assert_centered(self.app.dialog)
+                self.assertIs(self.root.grab_current(), self.app.dialog)
+                self.app.dialog.destroy()
+
+            # The fingerprint copy button makes the edit dialog wider.
+            self.app.rows["example"] = dict(ROW, pin="a" * 64)
+            self.app.new_dialog("example")
+            self.assert_centered(self.app.dialog)
 
     def test_credentials_and_sms_windows(self):
         for kind, values, packet, caption in (
