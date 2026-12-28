@@ -1,4 +1,4 @@
-// Windows-only foreground interactive login and per-profile background tunnel.
+// Windows-only GUI login and per-profile background tunnel.
 package main
 
 import (
@@ -17,7 +17,6 @@ import (
 
 	"github.com/danieljoos/wincred"
 	"golang.org/x/sys/windows"
-	"golang.org/x/term"
 	"univpn.local/desktop/internal/vpn"
 )
 
@@ -78,30 +77,6 @@ func (e events) monitor(ctx context.Context, cancel context.CancelFunc, done cha
 	}
 }
 
-func readSecret(ctx context.Context, label string) ([]byte, error) {
-	fd := int(os.Stdin.Fd())
-	if !term.IsTerminal(fd) {
-		return nil, errors.New("请使用交互式终端输入")
-	}
-	fmt.Print(label)
-	type result struct {
-		input []byte
-		err   error
-	}
-	ch := make(chan result, 1)
-	go func() { b, err := term.ReadPassword(fd); ch <- result{b, err} }()
-	select {
-	case <-ctx.Done():
-		return nil, ctx.Err()
-	case r := <-ch:
-		fmt.Println()
-		if r.err != nil || len(r.input) == 0 {
-			return nil, errors.New("已取消输入")
-		}
-		return r.input, nil
-	}
-}
-
 func passwordBytes(blob []byte) ([]byte, error) {
 	if len(blob) == 0 || len(blob)%2 != 0 {
 		return nil, errors.New("请重新保存密码")
@@ -121,19 +96,22 @@ func loginOptions(ctx context.Context, p profile, e events) (vpn.Options, error)
 	opts := vpn.Options{TLS: p.tlsConfig(), OTP: func(challenge context.Context) ([]byte, error) {
 		windows.SetEvent(e["otp"])
 		defer windows.ResetEvent(e["otp"])
-		fmt.Println("网关已请求短信验证。请在 2 分钟内完成输入，过期不会重发。")
-		return readSecret(challenge, "请输入短信验证码（输入不回显，回车确认）：")
+		fields, err := promptInput(challenge, p, "sms", 31)
+		if err != nil {
+			return nil, err
+		}
+		return fields[0], nil
 	}}
 	cred, err := wincred.GetGenericCredential(p.vaultTarget())
 	if errors.Is(err, wincred.ErrElementNotFound) {
-		user, err := readSecret(ctx, "VPN 账号（输入不回显）：")
+		fields, err := promptInput(ctx, p, "credentials", 256, 128)
 		if err != nil {
 			return opts, err
 		}
-		opts.Username = strings.TrimSpace(string(user))
-		clear(user)
-		opts.Password, err = readSecret(ctx, "VPN 密码（输入不回显）：")
-		return opts, err
+		opts.Username = strings.TrimSpace(string(fields[0]))
+		clear(fields[0])
+		opts.Password = fields[1]
+		return opts, nil
 	}
 	if err != nil {
 		return opts, errors.New("无法读取本机登录凭据")
@@ -141,9 +119,6 @@ func loginOptions(ctx context.Context, p profile, e events) (vpn.Options, error)
 	defer clear(cred.CredentialBlob)
 	opts.Username = cred.UserName
 	opts.Password, err = passwordBytes(cred.CredentialBlob)
-	if err == nil {
-		fmt.Println("使用本机已保存的登录信息。")
-	}
 	return opts, err
 }
 
@@ -172,7 +147,6 @@ func connect(parent context.Context, p profile) error {
 	done := make(chan struct{})
 	go e.monitor(ctx, cancel, done)
 	defer func() { cancel(); <-done }()
-	fmt.Printf("UniVPN Desktop 2 · %s\n正在检查网关认证方式和证书…\n", p.Name)
 	if err = p.checkGateway(ctx); err != nil {
 		return err
 	}
@@ -184,8 +158,6 @@ func connect(parent context.Context, p profile) error {
 	if p.Protocol != kind {
 		return errors.New("网关协议发生变化，请先检查网关。未提交账号密码")
 	}
-	fmt.Println("证书验证通过，协议：", kind)
-	fmt.Println("正在准备本机专用网卡…")
 	link, err := createAdapter(p)
 	if err != nil {
 		return err
@@ -199,7 +171,6 @@ func connect(parent context.Context, p profile) error {
 		return err
 	}
 	defer clear(opts.Password)
-	fmt.Println("正在登录，请等待网关响应…")
 	opts.TLS = tlsOpts
 	s, vip, err := openSession(ctx, kind, opts)
 	clear(opts.Password)
@@ -212,13 +183,14 @@ func connect(parent context.Context, p profile) error {
 	}
 	link.link.Remote = vip
 	windows.SetEvent(e["logged"])
-	fmt.Println("已登录，正在核对 Windows 路由…")
 	if err = link.ensureRoutes(); err != nil {
 		return err
 	}
 	windows.SetEvent(e["ready"])
-	// Detach only this program's own console once its session is ready.
-	windows.NewLazySystemDLL("kernel32.dll").NewProc("FreeConsole").Call()
+	// The tunnel must outlive the manager. No more UI input is needed.
+	fmt.Fprintln(os.Stdout, "ready")
+	os.Stdin.Close()
+	os.Stdout.Close()
 	running := make(chan error, 1)
 	go func() { running <- s.Run(ctx, link.inject, link.receive) }()
 	ticker := time.NewTicker(2 * time.Second)
@@ -288,9 +260,10 @@ func run() error {
 			fmt.Println(version)
 		}
 		return err
-	case "connect":
-		windows.NewLazySystemDLL("kernel32.dll").NewProc("SetConsoleTitleW").Call(
-			uintptr(unsafe.Pointer(windows.StringToUTF16Ptr("UniVPN Desktop 2 · " + p.Name + " · 登录"))))
+	case "connect-ui":
+		if stat, err := os.Stdin.Stat(); err != nil || stat.Mode()&os.ModeNamedPipe == 0 {
+			return errors.New("请通过 UniVPN 管理器打开登录窗口")
+		}
 		return connect(ctx, p)
 	}
 	return errors.New("未知操作")
@@ -300,9 +273,7 @@ func main() {
 	log.SetOutput(io.Discard)
 	if err := run(); err != nil {
 		if errors.Is(err, context.DeadlineExceeded) {
-			// A console read may still be pending. Exit without starting a
-			// second read, and let the desktop app show the timeout instead.
-			fmt.Fprintln(os.Stderr, "等待超时，已结束本次登录。")
+			fmt.Fprintln(os.Stderr, "UniVPN: 等待超时，已结束本次登录。")
 			os.Exit(20)
 		}
 		code := 1
@@ -322,11 +293,6 @@ func main() {
 		}
 		if !errors.Is(err, context.Canceled) {
 			fmt.Fprintln(os.Stderr, "UniVPN:", err)
-			if len(os.Args) > 1 && os.Args[1] == "connect" && term.IsTerminal(int(os.Stdin.Fd())) {
-				fmt.Println("本次操作已结束，未自动重试。按回车关闭。")
-				var input [1]byte
-				os.Stdin.Read(input[:])
-			}
 		}
 		os.Exit(code)
 	}

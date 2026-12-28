@@ -87,9 +87,12 @@ def profiles():
 
 
 def vault_target(folder):
-    data = _read(folder)
+    return _vault_target(_read(folder))
+
+
+def _vault_target(data):
     identity = "\n".join((data["gateway"].lower(), str(data["port"]), data["pin"].lower(), data["id"]))
-    return "UniVPN Desktop 2/" + folder.name + "/" + hashlib.sha256(identity.encode()).hexdigest()
+    return "UniVPN Desktop 2/" + data["name"] + "/" + hashlib.sha256(identity.encode()).hexdigest()
 
 
 def _client(targets, rows):
@@ -170,7 +173,6 @@ _kernel.SetEvent.argtypes = [wt.HANDLE]
 _kernel.CloseHandle.argtypes = [wt.HANDLE]
 _kernel.CreateEventW.argtypes = [wt.LPVOID, wt.BOOL, wt.BOOL, wt.LPCWSTR]
 _kernel.CreateEventW.restype = wt.HANDLE
-_kernel.GetExitCodeProcess.argtypes = [wt.HANDLE, ctypes.POINTER(wt.DWORD)]
 _BATCH = "Local\\UniVPNDesktop2-ConnectLabs"
 
 
@@ -306,7 +308,7 @@ def probe(name):
 
 
 def verify_and_save(review, supplied):
-    """Independently entered pin, fresh TLS and protocol handshake, then save."""
+    """Match the user-confirmed pin, recheck TLS and the protocol, then save."""
     approved = review.check(supplied)
     data = review.data
     folder = profile_dir(data["name"])
@@ -331,36 +333,103 @@ class _ExecuteInfo(ctypes.Structure):
                 ("dwHotKey", wt.DWORD), ("hIcon", wt.HANDLE), ("hProcess", wt.HANDLE)]
 
 
-def _launch(row):
-    info = _ExecuteInfo()
-    info.cbSize, info.fMask, info.nShow = ctypes.sizeof(info), 0x40 | 0x100, 1
-    info.lpVerb, info.lpFile = "open" if ctypes.windll.shell32.IsUserAnAdmin() else "runas", str(ENGINE)
-    info.lpParameters, info.lpDirectory = "connect " + row["name"], str(BIN)
-    shell = ctypes.WinDLL("shell32", use_last_error=True)
-    if not shell.ShellExecuteExW(ctypes.byref(info)):
-        code = ctypes.get_last_error()
-        if code == 1223:
-            raise RuntimeError("已取消网卡授权，未发起登录。")
-        raise ctypes.WinError(code)
+class LoginRequest:
+    """A one-use input request for a single child process. Never store submitted values."""
+    def __init__(self, kind, row, pipe):
+        self.kind, self.pipe = kind, pipe
+        self.name = row["name"]
+        self.gateway = f"{row['gateway']}:{row['port']}"
+        self.deadline = time.monotonic() + 120 if kind == "sms" else None
+        self.done = False
+
+    def reply(self, *values):
+        if self.done:
+            return
+        limits = (31,) if self.kind == "sms" else (256, 128)
+        if values and len(values) != len(limits):
+            raise ValueError("输入项不完整。")
+        buf = bytearray()
+        try:
+            for value, limit in zip(values, limits):
+                size = len(value.encode("utf-8"))
+                if not 0 < size <= limit or "\0" in value:
+                    raise ValueError("请检查输入内容。验证码最多 31 字节。" if self.kind == "sms"
+                                     else "请填写账号和密码。账号最多 256 字节，密码最多 128 字节。")
+                buf.extend(size.to_bytes(2, "big"))
+                buf.extend(value.encode("utf-8"))
+            if not values:
+                buf.extend(b"\0\0")  # cancel
+            self.done = True
+            try:
+                if self.pipe.write(buf) != len(buf):
+                    self.pipe.close()
+            except (OSError, ValueError):
+                # A timeout or Stop may close the reader while the dialog is open.
+                # The worker reports the engine's final outcome to the GUI.
+                self.pipe.close()
+        finally:
+            buf[:] = b"\0" * len(buf)
+
+
+class LoginCancelled(Exception):
+    pass
+
+
+def _login_failure(code, detail):
+    causes = {20: "等待网关或验证码超时", 21: "已取消登录", 22: "网关要求重新认证或拒绝了当前验证",
+              24: "Legacy 二进制认证记录长度异常", 25: "Legacy 返回未知认证格式",
+              26: "Legacy 返回空的认证响应", 27: "Legacy 返回网页或 XML，无法确认认证结果",
+              28: "Legacy 返回 JSON，无法确认认证结果",
+              29: "Legacy 网关只返回了登录相关文本，无法确认短信验证通过，未建立隧道",
+              30: "系统不信任网关证书的签发机构。请点击「检查网关」核对证书 SHA-256",
+              31: "网关证书与已保存的指纹不一致。请向管理员确认地址及证书是否已更换",
+              32: "证书已过期或尚未生效。请检查系统时间及网关证书有效期",
+              33: "证书名称与网关不匹配。请使用管理员提供的正确地址",
+              34: "无法验证网关证书，请联系管理员核对证书链"}
+    if code == 21:
+        raise LoginCancelled()
+    reason = causes.get(code, "登录未完成")
+    if detail and detail not in reason:
+        reason += "\n" + detail
+    raise RuntimeError(reason + "\n本次操作已结束，未自动重试。")
+
+
+def _launch(row, operation):
+    # The installed manager already has admin rights. Each connection gets
+    # its own anonymous pipes, with no console, shell, or secrets in argv.
+    proc = subprocess.Popen([str(ENGINE), "connect-ui", row["name"]], cwd=BIN,
+                            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                            creationflags=subprocess.CREATE_NO_WINDOW, bufsize=0)
+    detail = ""
+    seen = set()
     try:
-        while _kernel.WaitForSingleObject(info.hProcess, 250) == 258:
-            if _event(row, "ready"):
+        while True:
+            line = proc.stdout.readline(2048)
+            if not line:
+                _login_failure(proc.wait(), detail)
+            event = line.decode("utf-8", "replace").rstrip("\r\n")
+            if event == "ready":
                 return
-        result = wt.DWORD()
-        _kernel.GetExitCodeProcess(info.hProcess, ctypes.byref(result))
-        causes = {20: "等待网关或验证码超时", 21: "已取消登录", 22: "网关要求重新认证或拒绝了当前验证",
-                  24: "Legacy 二进制认证记录长度异常", 25: "Legacy 返回未知认证格式",
-                  26: "Legacy 返回空的认证响应", 27: "Legacy 返回网页或 XML，无法确认认证结果",
-                  28: "Legacy 返回 JSON，无法确认认证结果",
-                  29: "Legacy 网关只返回了登录相关文本，无法确认短信验证通过，未建立隧道",
-                  30: "系统不信任网关证书的签发机构。请点击「检查网关」核对证书 SHA-256",
-                  31: "网关证书与已保存的指纹不一致。请向管理员确认地址及证书是否已更换",
-                  32: "证书已过期或尚未生效。请检查系统时间及网关证书有效期",
-                  33: "证书名称与网关不匹配。请使用管理员提供的正确地址",
-                  34: "无法验证网关证书，请联系管理员核对证书链"}
-        raise RuntimeError(causes.get(result.value, "登录窗口已关闭，本次连接未完成") + "。未自动重试。")
+            if event.startswith("UniVPN: "):
+                detail = event[8:][:400]
+                continue
+            kind, _, identity = event.partition(" ")
+            if kind not in ("credentials", "sms"):
+                continue
+            if (identity != _vault_target(row) or kind in seen or "sms" in seen
+                    or operation is None):
+                raise RuntimeError("登录窗口和当前连接不匹配，已停止本次认证。")
+            seen.add(kind)
+            operation.prompt = LoginRequest(kind, row, proc.stdin)
     finally:
-        _kernel.CloseHandle(info.hProcess)
+        if operation is not None:
+            operation.prompt = None
+        proc.stdin.close()
+        proc.stdout.close()
+        # A ready tunnel can outlive the manager. On protocol errors the
+        # child sees EOF and exits. Reap it asynchronously in either case.
+        if proc.poll() is None:
+            threading.Thread(target=proc.wait, daemon=True).start()
 
 
 def initial_labs(args):
@@ -393,7 +462,7 @@ def elevate_manager():
     sys.exit(0)
 
 
-def _act(name, mode):
+def _act(name, mode, operation=None):
     row = _read(profile_dir(name))
     if mode == "Stop":
         _stop(row)
@@ -410,7 +479,7 @@ def _act(name, mode):
         if row["protocol"] == "Auto":
             probe(name)
             row = _read(profile_dir(name))
-        _launch(row)
+        _launch(row, operation)
     else:
         raise ValueError("操作无效。")
 
@@ -419,13 +488,17 @@ class Operation:
     """Complete on tunnel readiness rather than waiting for the tunnel to stop."""
     def __init__(self, name, mode):
         self.error = ""
+        self.prompt = None
+        self.cancelled = False
         self.mode = mode
         self.thread = threading.Thread(target=self._run, args=(name,), daemon=True)
         self.thread.start()
 
     def _run(self, name):
         try:
-            _act(name, self.mode)
+            _act(name, self.mode, self)
+        except LoginCancelled:
+            self.cancelled = True
         except CertificateReview as exc:
             self.error = exc.with_traceback(None)
         except Exception as exc:

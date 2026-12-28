@@ -220,7 +220,7 @@ func authenticateLegacy(ctx context.Context, opt vpn.Options) (legacyAuth, error
 		clear(pending.cookie)
 	}()
 	if opt.OTP == nil {
-		return empty, errors.New("需要在终端输入短信验证码")
+		return empty, errors.New("需要在登录窗口输入短信验证码")
 	}
 	challenge, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()

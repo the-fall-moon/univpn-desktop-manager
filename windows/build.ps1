@@ -18,7 +18,7 @@ $work = Join-Path $WorkDir ([guid]::NewGuid().ToString('N'))
 $work = (New-Item -ItemType Directory -Path $work -Force).FullName
 $out = (New-Item -ItemType Directory -Path $OutputDir -Force).FullName
 $stage = Join-Path $work 'UniVPN-Manager'
-$preview = 6
+$preview = 5
 $setup = Join-Path $out "UniVPN-Desktop-2.0.0-preview.$preview-x64-Setup.exe"
 if (!$WintunZip) {
     $WintunZip = Join-Path $work 'wintun.zip'
@@ -65,7 +65,7 @@ try {
     go build -mod=readonly -trimpath -buildvcs=false -ldflags '-s -w' -o "$stage\UniVPN-Engine.exe" .
     if ($LASTEXITCODE) { throw 'Native engine build failed.' }
     Copy-Item -LiteralPath "$(go env GOROOT)\LICENSE" -Destination "$licenses\Go.txt"
-    foreach ($module in 'github.com/danieljoos/wincred','golang.org/x/sys','golang.org/x/term','golang.zx2c4.com/wintun','golang.zx2c4.com/wireguard/windows') {
+    foreach ($module in 'github.com/danieljoos/wincred','golang.org/x/sys','golang.zx2c4.com/wintun','golang.zx2c4.com/wireguard/windows') {
         $dir = go list -m -f '{{.Dir}}' $module
         $license = if ($module -like '*/windows') { 'COPYING' } else { 'LICENSE' }
         Copy-Item -LiteralPath "$dir\$license" -Destination "$licenses\$($module.Replace('/','-')).txt"

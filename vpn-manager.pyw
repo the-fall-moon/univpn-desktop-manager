@@ -3,6 +3,7 @@ from datetime import datetime
 import queue
 import sys
 import threading
+import time
 import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
@@ -32,6 +33,20 @@ def button(parent, text, command, primary=False):
                      font=(FONT, 10))
 
 
+def center_dialog(window, parent, focus):
+    """Lay out the withdrawn dialog before mapping it over its owner."""
+    window.update_idletasks()
+    # Geometry positions the outer frame. Using the client origin here
+    # would add the Windows title bar height a second time.
+    x = parent.winfo_x() + (parent.winfo_width() - window.winfo_reqwidth()) // 2
+    y = parent.winfo_y() + (parent.winfo_height() - window.winfo_reqheight()) // 2
+    window.geometry(f"+{x}+{y}")
+    window.deiconify()
+    window.lift()
+    window.grab_set()
+    focus.focus_set()
+
+
 class Manager:
     def __init__(self, root):
         self.root = root
@@ -54,6 +69,7 @@ class Manager:
         self.dialog = None
         self.pending = []
         self.tray = None
+        self.login_dialog = None
 
         head = tk.Frame(root, bg="#254c97", padx=24, pady=13)
         head.pack(fill="x")
@@ -261,25 +277,31 @@ class Manager:
         self.creating = True
         self.render()
         w = tk.Toplevel(self.root, bg=WHITE)
+        w.withdraw()
         w.title("核对网关证书")
         w.transient(self.root)
         w.resizable(False, False)
         box = tk.Frame(w, bg=WHITE, padx=24, pady=20)
         box.pack()
         label(box, "无法确认网关证书的签发机构", 15, bold=True).pack(anchor="w")
-        label(box, f"{name}   ·   {data['gateway']}:{data['port']}", 11, BLUE,
+        gateway = f"{data['gateway']}:{data['port']}"
+        label(box, f"{name}   ·   {gateway}", 11, BLUE,
               wraplength=495).pack(anchor="w", pady=(6, 14))
         label(box, "网关出示的服务器证书 SHA-256（尚未验证）", 10, MUTED).pack(anchor="w")
         digest = review.observed.upper()
-        tk.Label(box, text=digest[:32] + "\n" + digest[32:], font=("Consolas", 13, "bold"),
-                 bg=PALE, fg=INK, padx=12, pady=8, anchor="w", justify="left").pack(fill="x", pady=(4, 14))
-        label(box, "请从管理员或单位可信渠道取得该网关的完整指纹。\n不能仅凭此窗口显示的内容信任网关。没有可信指纹时请取消。",
+        displayed = digest[:32] + "\n" + digest[32:]
+        fingerprint = tk.Frame(box, bg=PALE, padx=12, pady=8)
+        fingerprint.pack(fill="x", pady=(4, 12))
+        tk.Label(fingerprint, text=displayed, font=("Consolas", 13, "bold"),
+                 bg=PALE, fg=INK, justify="left").pack(side="left")
+        label(box, "请通过管理员或单位可信渠道核对上方指纹。\n确认一致后可直接采用，无需重新输入。无法确认时请取消。",
               justify="left").pack(anchor="w")
-        label(box, "粘贴独立取得的 SHA-256", 10, bold=True).pack(anchor="w", pady=(14, 4))
+        label(box, "或粘贴 SHA-256 进行比对（可选）", 10, bold=True).pack(anchor="w", pady=(14, 4))
         value = tk.StringVar()
         entry = ttk.Entry(box, textvariable=value, width=58, font=("Consolas", 11))
         entry.pack(fill="x")
-        hint = label(box, "支持 64 位十六进制，字节之间可以有冒号、空格或短横线。", 9, MUTED)
+        help_text = "支持 64 位十六进制，字节之间可以有冒号、空格或短横线。"
+        hint = label(box, help_text, 9, MUTED)
         hint.pack(anchor="w", pady=6)
         label(box, "复检通过后仅保存到这条连接，不修改 Windows 信任库。\n更换信任设置会清除本连接原来保存的登录信息。请在「登录设置」重新保存。",
               9, MUTED, justify="left", wraplength=495).pack(anchor="w")
@@ -292,8 +314,7 @@ class Manager:
             self.render()
             self.footer.config(text=f"{name} · 已取消证书核对，未修改连接。")
 
-        def verify():
-            supplied = value.get()
+        def verify(supplied):
             try:
                 review.check(supplied)
             except ValueError as exc:
@@ -307,12 +328,34 @@ class Manager:
                 return f"{name} · 证书与 {version} 握手通过，已保存指纹。\n未发起登录。准备好后请点击「连接」。"
             self.worker("probe", save)
 
-        submit = button(actions, "复检并保存", verify, True)
+        def adopt():
+            if value.get():
+                return
+            if messagebox.askokcancel(
+                    "确认采用此指纹",
+                    f"已通过可信渠道核对 {name} 的网关证书吗？\n{gateway}\n\n{displayed}\n\n"
+                    "若网关被冒充，登录信息可能泄露。\n"
+                    "确认后将复检证书和协议。通过后仅为此连接保存指纹，"
+                    "并清除该连接先前保存的登录信息。",
+                    icon="warning", default="cancel", parent=w):
+                verify(digest)
+
+        direct = button(fingerprint, "采用此指纹", adopt, True)
+        direct.pack(side="right", padx=(12, 0))
+        submit = button(actions, "复检并保存", lambda: verify(value.get()), True)
         submit.pack(side="right")
         submit.config(state="disabled")
         button(actions, "取消", cancel).pack(side="right", padx=10)
 
         def compare(*_):
+            # Keep the two paths exclusive. A pasted mismatch must block
+            # both actions until the user corrects or clears the input.
+            if not value.get():
+                direct.config(state="normal")
+                submit.config(state="disabled")
+                hint.config(text=help_text, fg=MUTED)
+                return
+            direct.config(state="disabled")
             try:
                 review.check(value.get())
             except ValueError as exc:
@@ -324,8 +367,7 @@ class Manager:
         value.trace_add("write", compare)
         w.protocol("WM_DELETE_WINDOW", cancel)
         w.bind("<Escape>", cancel)
-        w.grab_set()
-        entry.focus_set()
+        center_dialog(w, self.root, entry)
 
     def connect_labs(self, names=None):
         if self.creating or self.processes or self.pending:
@@ -373,12 +415,14 @@ class Manager:
             messagebox.showerror("登录设置", "无法读取此连接的 Windows 凭据。", parent=self.root)
             return
         w = tk.Toplevel(self.root, bg=WHITE)
+        w.withdraw()
         w.title(f"{name} · 登录设置")
         w.transient(self.root)
-        w.grab_set()
+        w.resizable(False, False)
         box = tk.Frame(w, bg=WHITE, padx=24, pady=20)
         box.pack()
-        label(box, name + "  ·  " + self.rows[name]["gateway"], 13, bold=True).grid(row=0, columnspan=2, sticky="w")
+        label(box, name + "  ·  " + self.rows[name]["gateway"], 13, bold=True,
+              wraplength=420, justify="left").grid(row=0, columnspan=2, sticky="w")
         label(box, "VPN 账号").grid(row=1, column=0, sticky="w", pady=12)
         user = ttk.Entry(box, width=34)
         user.insert(0, account)
@@ -387,7 +431,7 @@ class Manager:
         password = ttk.Entry(box, width=34, show="●", exportselection=False)
         password.grid(row=2, column=1, padx=12)
         hint = "账号密码已保存；输入新密码可替换。" if account else "在本机 Windows 凭据管理器保存账号密码。"
-        label(box, hint + "\n下次连接时，按网关提示在终端输入短信验证码。",
+        label(box, hint + "\n下次连接时，按网关提示在弹窗中输入短信验证码。",
               9, MUTED, justify="left").grid(row=3, columnspan=2, sticky="w", pady=14)
         def apply(remove=False):
             try:
@@ -410,7 +454,98 @@ class Manager:
         if account:
             button(box, "清除已存凭据", lambda: apply(True)).grid(row=4, column=0, sticky="w")
         button(box, "保存", apply, True).grid(row=4, column=1, sticky="e")
-        (password if account else user).focus_set()
+        w.bind("<Escape>", lambda _: w.destroy())
+        center_dialog(w, self.root, password if account else user)
+
+    def show_login(self, request):
+        if self.tray and self.tray.hidden:
+            self.tray.show()
+        elif self.root.state() == "iconic":
+            self.root.deiconify()
+        sms = request.kind == "sms"
+        title = "短信验证" if sms else "VPN 登录"
+        w = tk.Toplevel(self.root, bg=WHITE)
+        w.withdraw()
+        self.login_dialog = (request, w)
+        w.title(f"{request.name} · {title}")
+        w.transient(self.root)
+        w.resizable(False, False)
+        box = tk.Frame(w, bg=WHITE, padx=24, pady=20)
+        box.pack()
+        label(box, title, 16, bold=True).pack(anchor="w")
+        label(box, f"{request.name}   ·   {request.gateway}", 11, BLUE,
+              wraplength=420).pack(anchor="w", pady=(4, 14))
+        fields = []
+        for caption in (("短信验证码",) if sms else ("VPN 账号", "VPN 密码")):
+            label(box, caption).pack(anchor="w")
+            field = ttk.Entry(box, width=38, exportselection=False,
+                              show="" if caption == "VPN 账号" else "●")
+            field.pack(fill="x", pady=(4, 10))
+            fields.append(field)
+        hint = label(box, "本次输入不会自动保存。可在「登录设置」保存账号密码。" if not sms else "",
+                     9, MUTED, wraplength=420, justify="left")
+        hint.pack(anchor="w")
+        warning = label(box, "", 9, "#a83127", wraplength=420)
+        warning.pack(anchor="w", pady=(3, 0))
+        actions = tk.Frame(box, bg=WHITE)
+        actions.pack(fill="x", pady=(8, 0))
+
+        def finish(cancel=False):
+            if self.login_dialog != (request, w):
+                return
+            try:
+                if cancel:
+                    self.pending.clear()
+                    request.reply()
+                elif sms:
+                    request.reply(fields[0].get().strip())
+                else:
+                    request.reply(fields[0].get().strip(), fields[1].get())
+            except ValueError as exc:
+                warning.config(text=str(exc))
+                return
+            self.dismiss_login()
+            self.footer.config(text=f"{request.name} · " + ("正在取消登录…" if cancel else "已提交，请等待网关响应…"))
+
+        button(actions, "验证" if sms else "登录", finish, True).pack(side="right")
+        button(actions, "取消", lambda: finish(True)).pack(side="right", padx=10)
+        w.protocol("WM_DELETE_WINDOW", lambda: finish(True))
+        w.bind("<Escape>", lambda _: finish(True))
+        w.bind("<Return>", lambda _: finish())
+        if not sms:
+            def focus_password(_):
+                fields[1].focus_set()
+                return "break"
+            fields[0].bind("<Return>", focus_password)
+        center_dialog(w, self.root, fields[0])
+        if sms:
+            def tick():
+                remaining = max(0, int(request.deadline - time.monotonic() + .999))
+                hint.config(text=f"剩余 {remaining} 秒，过期不会重发。")
+                if remaining:
+                    w.timer = w.after(500, tick)
+            tick()
+
+    def dismiss_login(self):
+        _, w = self.login_dialog
+        self.login_dialog = None
+        if hasattr(w, "timer"):
+            w.after_cancel(w.timer)
+        w.destroy()
+
+    def poll_login(self):
+        if self.login_dialog:
+            request, _ = self.login_dialog
+            proc = self.processes.get(request.name)
+            if proc is None or proc.prompt is not request or request.done:
+                self.dismiss_login()
+        if self.login_dialog or self.creating or self.root.grab_current():
+            return
+        for proc in self.processes.values():
+            request = proc.prompt
+            if request is not None and not request.done:
+                self.show_login(request)
+                return
 
     def action(self, name, mode):
         if self.creating or (name in self.processes and not (mode == "Stop" and self.processes[name].mode == "Connect")):
@@ -456,21 +591,30 @@ class Manager:
             self.tray.process_pending()
         if getattr(self, "batch_event", None) and vpn.batch_requested(self.batch_event):
             self.connect_labs()
+        self.poll_login()
         for name, proc in list(self.processes.items()):
             if proc.poll() is not None:
                 del self.processes[name]
+                if self.login_dialog and self.login_dialog[0].name == name:
+                    self.dismiss_login()
                 self.revision += 1
                 self.states.pop(name, None)
                 self.refresh()
-                if isinstance(proc.error, vpn.CertificateReview):
+                if proc.cancelled:
+                    self.pending.clear()
+                    self.footer.config(text=f"{name} · 已取消登录，未重试。")
+                elif isinstance(proc.error, vpn.CertificateReview):
                     self.review_certificate(proc.error)
                 elif proc.error:
+                    if self.tray and self.tray.hidden:
+                        self.tray.show()
                     if self.pending:
                         if not messagebox.askokcancel(name + " · 未完成", proc.error +
                                 f"\n是否跳过 {name}，继续连接 {self.pending[0]}？", default="cancel", parent=self.root):
                             self.pending.clear()
                     else:
-                        messagebox.showwarning(name + " · 未完成", proc.error, parent=self.root)
+                        title = "连接失败" if proc.mode == "Connect" else "操作失败"
+                        messagebox.showerror(f"{name} · {title}", proc.error, parent=self.root)
             elif proc.mode == "Connect":
                 phase = vpn.state(self.rows[name])
                 if self.states.get(name) != phase:

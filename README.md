@@ -2,7 +2,7 @@
 
 在 Windows 上管理多个 UniVPN 连接。每条连接使用独立网卡和目标路由，浏览器、SSH 等应用可直接使用目标 IP。主界面显示登录状态、转发状态、网关和目标网段。
 
-**[下载 Windows x64 安装包](https://github.com/the-fall-moon/univpn-desktop-manager/releases/download/v2.0.0-preview.6/UniVPN-Desktop-2.0.0-preview.6-x64-Setup.exe)** · [校验文件](https://github.com/the-fall-moon/univpn-desktop-manager/releases/download/v2.0.0-preview.6/UniVPN-Desktop-2.0.0-preview.6-x64-Setup.exe.sha256) · [发行说明](https://github.com/the-fall-moon/univpn-desktop-manager/releases/tag/v2.0.0-preview.6) · [安装和使用说明](windows/README.md)
+**[下载 Windows x64 安装包](https://github.com/the-fall-moon/univpn-desktop-manager/releases/download/v2.0.0-preview.5/UniVPN-Desktop-2.0.0-preview.5-x64-Setup.exe)** · [校验文件](https://github.com/the-fall-moon/univpn-desktop-manager/releases/download/v2.0.0-preview.5/UniVPN-Desktop-2.0.0-preview.5-x64-Setup.exe.sha256) · [发行说明](https://github.com/the-fall-moon/univpn-desktop-manager/releases/tag/v2.0.0-preview.5) · [安装和使用说明](windows/README.md)
 
 适用于 Windows 10 / 11 x64，安装包自带桌面运行时、原生网络引擎和 Wintun。无需另装 Docker、WSL、Python、WireGuard 或官方 UniVPN 客户端。启动管理器时需要管理员授权。安装程序和自研程序未进行商业代码签名，Wintun DLL 使用官方签名版本。
 
@@ -10,21 +10,23 @@
 
 1. 安装后打开桌面上的 **UniVPN Desktop 2**。普通入口不会自动登录。
 2. 点击「新建连接」，填写网关和目标 IPv4 地址或网段。使用系统信任链或经独立核实的证书指纹。「检查网关」可在登录前检查证书和协议。
-3. 点击「连接」，按本机终端提示输入账号、密码和短信验证码。可在「登录设置」把账号密码保存到 Windows 凭据管理器。验证码仅用于本次认证。
+3. 点击「连接」。未保存账号密码时会弹出「VPN 登录」，已保存时会跳过这一步。网关要求短信验证时才会弹出「短信验证」。临时输入的账号密码不会自动保存，验证码仅用于本次认证。要记住账号密码，请使用「登录设置」。
 4. 认证和隧道启动成功后即可判定已登录。Windows 路由就绪后显示已连接，不要求特定业务主机在线。手动停止或失败后不会自动重拨。
 
 「自动绕过系统代理」按在线连接合并和撤回目标例外，保留原有条目。切换开关立即同步，平时每 60 秒同步一次。最小化到托盘后可单击图标还原，或右键选择「打开管理器」。退出管理器会保留隧道，下一次打开时恢复代理同步。
 
 ## 版本与迁移
 
-- **v2.0.0-preview.6** 新增[新电脑的网关证书核对流程](windows/README.md#新电脑提示证书签发机构不受信任)。遇到未知签发机构时，使用管理员独立提供的完整 SHA-256 复检。升级时可保留现有隧道，退出旧窗口后再从桌面打开新版。
+- **v2.0.0-preview.5** 本次更新沿用原版下载地址和文件名。请重新下载并比对最新校验值，安装后退出旧管理器并保留连接，再从桌面打开新版。
+- 登录和短信验证改为图形窗口，与「登录设置」一样居中显示在管理器上方。连接失败会单独弹窗显示原因。
+- [网关证书核对窗口](windows/README.md#新电脑提示证书签发机构不受信任)新增「采用此指纹」。通过可信渠道核对完整 SHA-256 后可直接确认，也可粘贴指纹比对。两种方式都要复检成功才会保存。
 - v1 与 Legacy 的短信登录均已在特定网关验证。已在 Windows 11 x64 上验证两条隧道同时在线、目标路由分流和独立代理例外。不同固件及终端合规策略仍需分别验证。
 - **[Docker 兼容版分支](https://github.com/the-fall-moon/univpn-desktop-manager/tree/dev/docker-backup)** 保留原有 Docker Gateway 与 WireGuard 部署。使用 `git clone --branch dev/docker-backup --single-branch https://github.com/the-fall-moon/univpn-desktop-manager.git` 获取该版本。请勿同时启用新旧版中目标冲突的连接。
 - 原生管理器中按 **Ctrl+I** 可从原安装根目录或 `full\univpn\private` 导入配置。导入不会覆盖同名实例、复制 WireGuard 私钥或启动连接。请妥善保管旧版的配置与密钥。
 
 ## 从源码构建
 
-本仓库的 `main` 分支只保留原生 Windows 版本和旧配置导入功能。要核对已发布安装包的构建源码，请查看对应的 [v2.0.0-preview.6 标签](https://github.com/the-fall-moon/univpn-desktop-manager/tree/v2.0.0-preview.6)。
+本仓库的 `main` 分支只保留原生 Windows 版本和旧配置导入功能。要核对已发布安装包的构建源码，请查看对应的 [v2.0.0-preview.5 标签](https://github.com/the-fall-moon/univpn-desktop-manager/tree/v2.0.0-preview.5)。
 
 使用 Windows x64、PowerShell 7、CPython 3.12 或更新版本（含 Tk）、Go 1.26 或更新版本和 NSIS 3.13。在仓库根目录运行以下命令。
 

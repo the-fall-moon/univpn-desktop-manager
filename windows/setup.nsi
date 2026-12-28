@@ -6,7 +6,8 @@ Unicode True
 
 !define PRODUCT "UniVPN Desktop 2"
 !define VERSION "2.0.0-preview.${PREVIEW}"
-!define APPDIR "$INSTDIR\app-${VERSION}"
+; Keep the refreshed preview.5 separate from the original installation.
+!define APPDIR "$INSTDIR\app-${VERSION}-r2"
 !define UNKEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\UniVPNDesktop2"
 !include "${DELETE_LIST}"
 Name "UniVPN Desktop 2.0 · 原生 Windows 版"
@@ -90,11 +91,12 @@ Function un.onInit
     !insertmacro checkBusy
 FunctionEnd
 
-; Previews 3 through 5 use the same file list. An old process can still own
+; Earlier previews also shipped the terminal library license. An old process can still own
 ; a live tunnel, so only clean these directories during idle uninstall.
 !macro RemovePreviousPreview Number
     ${If} ${FileExists} "$INSTDIR\app-2.0.0-preview.${Number}\UniVPN-Manager.exe"
     ${AndIf} ${FileExists} "$INSTDIR\app-2.0.0-preview.${Number}\UniVPN-Engine.exe"
+        Delete "$INSTDIR\app-2.0.0-preview.${Number}\licenses\golang.org-x-term.txt"
         !insertmacro RemovePayload "$INSTDIR\app-2.0.0-preview.${Number}"
         RMDir "$INSTDIR\app-2.0.0-preview.${Number}"
     ${EndIf}
@@ -111,9 +113,11 @@ Section "Uninstall"
     !insertmacro RemovePreviousPreview 3
     !insertmacro RemovePreviousPreview 4
     !insertmacro RemovePreviousPreview 5
+    !insertmacro RemovePreviousPreview 6
     ; Previews 1 and 2 used the same payload layout at the root.
     ${If} ${FileExists} "$INSTDIR\UniVPN-Manager.exe"
     ${AndIf} ${FileExists} "$INSTDIR\UniVPN-Engine.exe"
+        Delete "$INSTDIR\licenses\golang.org-x-term.txt"
         !insertmacro RemovePayload "$INSTDIR"
     ${EndIf}
     Delete "$INSTDIR\Uninstall.exe"

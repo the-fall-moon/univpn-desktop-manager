@@ -148,6 +148,40 @@ class CertificateTests(unittest.TestCase):
         self.assertEqual(vpn._read(self.folder), changed)
         self.forget.assert_not_called()
 
+    def test_direct_confirmation_rechecks_displayed_pin_without_pasting(self):
+        root = tk.Tk()
+        root.withdraw()
+        self.addCleanup(root.destroy)
+        with patch.object(GUI["Manager"], "refresh"), patch.object(root, "after"):
+            app = GUI["Manager"](root)
+        ask = self.enterContext(patch.object(GUI["messagebox"], "askokcancel", side_effect=[False, True]))
+        review = self.review()
+        app.review_certificate(review)
+        panel = next(w for w in root.winfo_children() if isinstance(w, tk.Toplevel))
+        buttons = {w["text"]: w for w in descendants(panel) if isinstance(w, tk.Button)}
+        self.assertIn("采用此指纹", buttons)
+        direct = buttons["采用此指纹"]
+        entry = next(w for w in descendants(panel) if isinstance(w, ttk.Entry))
+        self.assertEqual(entry.get(), "")
+        direct.invoke()
+        self.assertEqual(ask.call_args.kwargs["default"], "cancel")
+        self.assertIn("vpn.example.org:443", ask.call_args.args[1])
+        self.assertIn(PIN.upper(), ask.call_args.args[1].replace("\n", ""))
+        self.assertTrue(panel.winfo_exists())
+        self.assertEqual(vpn._read(self.folder), self.before)
+        self.forget.assert_not_called()
+        self.run_engine.assert_called_once()
+        self.run_engine.return_value = OK
+        direct.invoke()
+        kind, result, error = app.events.get(timeout=4)
+        self.assertEqual(kind, "probe")
+        self.assertIsNone(error)
+        self.assertIn("已保存指纹", result)
+        self.assertEqual(self.run_engine.call_count, 2)
+        self.assertEqual(self.run_engine.call_args.args[0][1:], ["probe", "demo", PIN])
+        self.assertEqual(vpn._read(self.folder), dict(self.before, pin=PIN, protocol="Legacy"))
+        self.assertFalse(app.processes)
+
     def test_probe_and_connect_show_the_review_without_automatic_login(self):
         root = tk.Tk()
         root.withdraw()
@@ -186,12 +220,16 @@ class CertificateTests(unittest.TestCase):
         self.assertFalse(app.pending)
         entry = next(w for w in descendants(panel()) if isinstance(w, ttk.Entry))
         submit = next(w for w in descendants(panel()) if isinstance(w, tk.Button) and w["text"] == "复检并保存")
+        direct = next(w for w in descendants(panel()) if isinstance(w, tk.Button) and w["text"] == "采用此指纹")
         self.assertEqual(entry.get(), "")
         entry.insert(0, "f"*64)
         self.assertEqual(submit["state"], "disabled")
+        self.assertEqual(direct["state"], "disabled")
         entry.delete(0, tk.END)
+        self.assertEqual(direct["state"], "normal")
         entry.insert(0, PIN.upper())
         self.assertEqual(submit["state"], "normal")
+        self.assertEqual(direct["state"], "disabled")
         self.run_engine.return_value = OK
         click("复检并保存")
         wait_until(lambda: info.called)
