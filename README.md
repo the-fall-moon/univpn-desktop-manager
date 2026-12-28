@@ -2,7 +2,7 @@
 
 在 Windows 上管理多个 UniVPN 连接。每条连接使用独立网卡和目标路由，浏览器、SSH 等应用可直接使用目标 IP。主界面显示登录状态、转发状态、网关和目标网段。
 
-**[下载 Windows x64 安装包](https://github.com/the-fall-moon/univpn-desktop-manager/releases/download/v2.0.0-preview.5/UniVPN-Desktop-2.0.0-preview.5-x64-Setup.exe)** · [校验文件](https://github.com/the-fall-moon/univpn-desktop-manager/releases/download/v2.0.0-preview.5/UniVPN-Desktop-2.0.0-preview.5-x64-Setup.exe.sha256) · [发行说明](https://github.com/the-fall-moon/univpn-desktop-manager/releases/tag/v2.0.0-preview.5) · [安装和使用说明](windows/README.md)
+**[下载 Windows x64 安装包](https://github.com/the-fall-moon/univpn-desktop-manager/releases/download/v2.0.0-preview.6/UniVPN-Desktop-2.0.0-preview.6-x64-Setup.exe)** · [校验文件](https://github.com/the-fall-moon/univpn-desktop-manager/releases/download/v2.0.0-preview.6/UniVPN-Desktop-2.0.0-preview.6-x64-Setup.exe.sha256) · [发行说明](https://github.com/the-fall-moon/univpn-desktop-manager/releases/tag/v2.0.0-preview.6) · [安装和使用说明](windows/README.md)
 
 适用于 Windows 10 / 11 x64，安装包自带桌面运行时、原生网络引擎和 Wintun。无需另装 Docker、WSL、Python、WireGuard 或官方 UniVPN 客户端。启动管理器时需要管理员授权。安装程序和自研程序未进行商业代码签名，Wintun DLL 使用官方签名版本。
 
@@ -17,14 +17,14 @@
 
 ## 版本与迁移
 
-- **v2.0.0-preview.5** 修复了托盘回调可能导致管理器退出的问题。升级时可保留现有隧道，退出旧窗口后再从桌面打开新版。
+- **v2.0.0-preview.6** 新增[新电脑的网关证书核对流程](windows/README.md#新电脑提示证书签发机构不受信任)。遇到未知签发机构时，使用管理员独立提供的完整 SHA-256 复检。升级时可保留现有隧道，退出旧窗口后再从桌面打开新版。
 - v1 与 Legacy 的短信登录均已在特定网关验证。已在 Windows 11 x64 上验证两条隧道同时在线、目标路由分流和独立代理例外。不同固件及终端合规策略仍需分别验证。
 - **[Docker 兼容版分支](https://github.com/the-fall-moon/univpn-desktop-manager/tree/dev/docker-backup)** 保留原有 Docker Gateway 与 WireGuard 部署。使用 `git clone --branch dev/docker-backup --single-branch https://github.com/the-fall-moon/univpn-desktop-manager.git` 获取该版本。请勿同时启用新旧版中目标冲突的连接。
 - 原生管理器中按 **Ctrl+I** 可从原安装根目录或 `full\univpn\private` 导入配置。导入不会覆盖同名实例、复制 WireGuard 私钥或启动连接。请妥善保管旧版的配置与密钥。
 
 ## 从源码构建
 
-本仓库的 `main` 分支只保留原生 Windows 版本和旧配置导入功能。要核对已发布安装包的构建源码，请查看对应的 [v2.0.0-preview.5 标签](https://github.com/the-fall-moon/univpn-desktop-manager/tree/v2.0.0-preview.5)。
+本仓库的 `main` 分支只保留原生 Windows 版本和旧配置导入功能。要核对已发布安装包的构建源码，请查看对应的 [v2.0.0-preview.6 标签](https://github.com/the-fall-moon/univpn-desktop-manager/tree/v2.0.0-preview.6)。
 
 使用 Windows x64、PowerShell 7、CPython 3.12 或更新版本（含 Tk）、Go 1.26 或更新版本和 NSIS 3.13。在仓库根目录运行以下命令。
 

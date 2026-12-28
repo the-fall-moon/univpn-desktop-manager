@@ -90,7 +90,7 @@ Function un.onInit
     !insertmacro checkBusy
 FunctionEnd
 
-; Previews 3 and 4 use the same file list. An old process can still own
+; Previews 3 through 5 use the same file list. An old process can still own
 ; a live tunnel, so only clean these directories during idle uninstall.
 !macro RemovePreviousPreview Number
     ${If} ${FileExists} "$INSTDIR\app-2.0.0-preview.${Number}\UniVPN-Manager.exe"
@@ -110,6 +110,7 @@ Section "Uninstall"
     RMDir "${APPDIR}"
     !insertmacro RemovePreviousPreview 3
     !insertmacro RemovePreviousPreview 4
+    !insertmacro RemovePreviousPreview 5
     ; Previews 1 and 2 used the same payload layout at the root.
     ${If} ${FileExists} "$INSTDIR\UniVPN-Manager.exe"
     ${AndIf} ${FileExists} "$INSTDIR\UniVPN-Engine.exe"

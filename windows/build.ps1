@@ -18,7 +18,7 @@ $work = Join-Path $WorkDir ([guid]::NewGuid().ToString('N'))
 $work = (New-Item -ItemType Directory -Path $work -Force).FullName
 $out = (New-Item -ItemType Directory -Path $OutputDir -Force).FullName
 $stage = Join-Path $work 'UniVPN-Manager'
-$preview = 5
+$preview = 6
 $setup = Join-Path $out "UniVPN-Desktop-2.0.0-preview.$preview-x64-Setup.exe"
 if (!$WintunZip) {
     $WintunZip = Join-Path $work 'wintun.zip'

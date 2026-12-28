@@ -13,6 +13,11 @@ import (
 	"time"
 )
 
+var (
+	ErrPinMismatch = errors.New("VPN certificate pin mismatch")
+	ErrPinValidity = errors.New("pinned VPN certificate is expired or not yet valid")
+)
+
 type TLSOptions struct {
 	Gateway    string
 	ServerName string
@@ -60,10 +65,10 @@ func (o TLSOptions) Config() (*tls.Config, error) {
 			leaf := cs.PeerCertificates[0]
 			sum := sha256.Sum256(leaf.Raw)
 			if subtle.ConstantTimeCompare(sum[:], pin) != 1 {
-				return errors.New("VPN certificate pin mismatch")
+				return ErrPinMismatch
 			}
 			if time.Now().Before(leaf.NotBefore) || time.Now().After(leaf.NotAfter) {
-				return errors.New("pinned VPN certificate is expired or not yet valid")
+				return ErrPinValidity
 			}
 			return nil
 		}

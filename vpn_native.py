@@ -16,7 +16,7 @@ import threading
 import time
 
 import vpn_credentials as vault
-from vpn_config import NAME, network_config as validate_network
+from vpn_config import NAME, network_config as validate_network, normalize_pin
 
 ROOT = Path(os.environ["LOCALAPPDATA"]) / "UniVPN Desktop 2"
 PRIVATE = ROOT / "profiles"
@@ -265,19 +265,61 @@ def archive(name):
     return dest
 
 
-def probe(name):
-    folder = profile_dir(name)
-    data = _read(folder)
-    result = subprocess.run([str(ENGINE), "probe", name], cwd=BIN, stdin=subprocess.DEVNULL,
+class CertificateReview(RuntimeError):
+    """The unverified observation is valid only for this exact profile snapshot."""
+    def __init__(self, data, observed):
+        super().__init__("Windows 无法确认网关证书的签发机构。")
+        self.data = data.copy()
+        self.observed = normalize_pin(observed)
+
+    def check(self, supplied):
+        approved = normalize_pin(supplied)
+        if self.data["pin"] or approved != self.observed:
+            raise ValueError("指纹不一致。请停止连接，联系管理员确认网关和证书。")
+        return approved
+
+
+def _probe(folder, data, approved=None):
+    args = [str(ENGINE), "probe", data["name"]]
+    if approved:
+        args.append(approved)
+    result = subprocess.run(args, cwd=BIN, stdin=subprocess.DEVNULL,
                             capture_output=True, encoding="utf8", errors="replace", timeout=40,
                             creationflags=subprocess.CREATE_NO_WINDOW)
     version = result.stdout.strip()
-    if result.returncode or version not in ("V1", LEGACY):
-        raise RuntimeError((result.stderr.strip() or "无法确认网关协议")[:260])
     if _read(folder) != data:
         raise ValueError("检查期间配置已变化，请重试。")
+    if result.returncode == 30 and not data["pin"] and not approved and re.fullmatch(r"[0-9a-f]{64}", version):
+        raise CertificateReview(data, version)
+    if result.returncode or version not in ("V1", LEGACY):
+        raise RuntimeError((result.stderr.strip() or "无法确认网关协议")[:360])
+    return version
+
+
+def probe(name):
+    folder = profile_dir(name)
+    data = _read(folder)
+    version = _probe(folder, data)
     if data["protocol"] != version:
         _write(folder, dict(data, protocol=version))
+    return version
+
+
+def verify_and_save(review, supplied):
+    """Independently entered pin, fresh TLS and protocol handshake, then save."""
+    approved = review.check(supplied)
+    data = review.data
+    folder = profile_dir(data["name"])
+    if _read(folder) != data or _event(data, "live"):
+        raise ValueError("连接配置或运行状态已变化。请重新检查网关。")
+    old_target = vault_target(folder)
+    version = _probe(folder, data, approved)
+    if _event(data, "live"):
+        raise ValueError("连接已启动，未修改证书设置。")
+    _write(folder, dict(data, pin=approved, protocol=version))
+    # Same identity-change policy as editing a profile. Never reuse an
+    # older, unpinned credential under a new trust binding.
+    vault.forget(old_target)
     return version
 
 
@@ -310,7 +352,12 @@ def _launch(row):
                   24: "Legacy 二进制认证记录长度异常", 25: "Legacy 返回未知认证格式",
                   26: "Legacy 返回空的认证响应", 27: "Legacy 返回网页或 XML，无法确认认证结果",
                   28: "Legacy 返回 JSON，无法确认认证结果",
-                  29: "Legacy 网关只返回了登录相关文本，无法确认短信验证通过，未建立隧道"}
+                  29: "Legacy 网关只返回了登录相关文本，无法确认短信验证通过，未建立隧道",
+                  30: "系统不信任网关证书的签发机构。请点击「检查网关」核对证书 SHA-256",
+                  31: "网关证书与已保存的指纹不一致。请向管理员确认地址及证书是否已更换",
+                  32: "证书已过期或尚未生效。请检查系统时间及网关证书有效期",
+                  33: "证书名称与网关不匹配。请使用管理员提供的正确地址",
+                  34: "无法验证网关证书，请联系管理员核对证书链"}
         raise RuntimeError(causes.get(result.value, "登录窗口已关闭，本次连接未完成") + "。未自动重试。")
     finally:
         _kernel.CloseHandle(info.hProcess)
@@ -379,6 +426,8 @@ class Operation:
     def _run(self, name):
         try:
             _act(name, self.mode)
+        except CertificateReview as exc:
+            self.error = exc.with_traceback(None)
         except Exception as exc:
             self.error = str(exc)
 

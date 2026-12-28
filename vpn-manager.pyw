@@ -249,6 +249,84 @@ class Manager:
             return f"{name} · 证书和 {kind} 握手通过。\n未提交账号密码，未触发短信。"
         self.worker("probe", check)
 
+    def review_certificate(self, review):
+        self.pending.clear()
+        data = review.data
+        name = data["name"]
+        if self.tray and self.tray.hidden:
+            self.tray.show()
+        if self.creating or name in self.processes or vpn.state(data) != "未连接":
+            messagebox.showwarning("无法核对证书", f"请在 {name} 空闲时重新点击「检查网关」。", parent=self.root)
+            return
+        self.creating = True
+        self.render()
+        w = tk.Toplevel(self.root, bg=WHITE)
+        w.title("核对网关证书")
+        w.transient(self.root)
+        w.resizable(False, False)
+        box = tk.Frame(w, bg=WHITE, padx=24, pady=20)
+        box.pack()
+        label(box, "无法确认网关证书的签发机构", 15, bold=True).pack(anchor="w")
+        label(box, f"{name}   ·   {data['gateway']}:{data['port']}", 11, BLUE,
+              wraplength=495).pack(anchor="w", pady=(6, 14))
+        label(box, "网关出示的服务器证书 SHA-256（尚未验证）", 10, MUTED).pack(anchor="w")
+        digest = review.observed.upper()
+        tk.Label(box, text=digest[:32] + "\n" + digest[32:], font=("Consolas", 13, "bold"),
+                 bg=PALE, fg=INK, padx=12, pady=8, anchor="w", justify="left").pack(fill="x", pady=(4, 14))
+        label(box, "请从管理员或单位可信渠道取得该网关的完整指纹。\n不能仅凭此窗口显示的内容信任网关。没有可信指纹时请取消。",
+              justify="left").pack(anchor="w")
+        label(box, "粘贴独立取得的 SHA-256", 10, bold=True).pack(anchor="w", pady=(14, 4))
+        value = tk.StringVar()
+        entry = ttk.Entry(box, textvariable=value, width=58, font=("Consolas", 11))
+        entry.pack(fill="x")
+        hint = label(box, "支持 64 位十六进制，字节之间可以有冒号、空格或短横线。", 9, MUTED)
+        hint.pack(anchor="w", pady=6)
+        label(box, "复检通过后仅保存到这条连接，不修改 Windows 信任库。\n更换信任设置会清除本连接原来保存的登录信息。请在「登录设置」重新保存。",
+              9, MUTED, justify="left", wraplength=495).pack(anchor="w")
+        actions = tk.Frame(box, bg=WHITE)
+        actions.pack(fill="x", pady=(16, 0))
+
+        def cancel(*_):
+            w.destroy()
+            self.creating = False
+            self.render()
+            self.footer.config(text=f"{name} · 已取消证书核对，未修改连接。")
+
+        def verify():
+            supplied = value.get()
+            try:
+                review.check(supplied)
+            except ValueError as exc:
+                hint.config(text=str(exc), fg="#a83127")
+                return
+            w.destroy()
+            self.footer.config(text=f"{name} · 正在用已核对的指纹复检网关，不会发起登录…")
+
+            def save():
+                version = vpn.verify_and_save(review, supplied)
+                return f"{name} · 证书与 {version} 握手通过，已保存指纹。\n未发起登录。准备好后请点击「连接」。"
+            self.worker("probe", save)
+
+        submit = button(actions, "复检并保存", verify, True)
+        submit.pack(side="right")
+        submit.config(state="disabled")
+        button(actions, "取消", cancel).pack(side="right", padx=10)
+
+        def compare(*_):
+            try:
+                review.check(value.get())
+            except ValueError as exc:
+                hint.config(text=str(exc), fg="#a83127")
+                submit.config(state="disabled")
+            else:
+                hint.config(text="完整指纹一致。请确认指纹来源可信后再保存。", fg="#187556")
+                submit.config(state="normal")
+        value.trace_add("write", compare)
+        w.protocol("WM_DELETE_WINDOW", cancel)
+        w.bind("<Escape>", cancel)
+        w.grab_set()
+        entry.focus_set()
+
     def connect_labs(self, names=None):
         if self.creating or self.processes or self.pending:
             return
@@ -353,6 +431,8 @@ class Manager:
         def work():
             try:
                 self.events.put((kind, fn(), None))
+            except vpn.CertificateReview as exc:
+                self.events.put((kind, None, exc.with_traceback(None)))
             except Exception as exc:
                 self.events.put((kind, None, str(exc)))
         threading.Thread(target=work, daemon=True).start()
@@ -382,7 +462,9 @@ class Manager:
                 self.revision += 1
                 self.states.pop(name, None)
                 self.refresh()
-                if proc.error:
+                if isinstance(proc.error, vpn.CertificateReview):
+                    self.review_certificate(proc.error)
+                elif proc.error:
                     if self.pending:
                         if not messagebox.askokcancel(name + " · 未完成", proc.error +
                                 f"\n是否跳过 {name}，继续连接 {self.pending[0]}？", default="cancel", parent=self.root):
@@ -421,7 +503,9 @@ class Manager:
                 self.rows = vpn.profiles()
                 self.refresh()
                 self.render()
-                if error:
+                if isinstance(error, vpn.CertificateReview):
+                    self.review_certificate(error)
+                elif error:
                     messagebox.showerror("操作未完成", error, parent=self.root)
                 else:
                     messagebox.showinfo("网关检查" if kind == "probe" else "导入旧版", data, parent=self.root)
@@ -491,7 +575,15 @@ class Manager:
         if name:
             entries[0].configure(state="readonly")
             gateway_text.trace_add("write", lambda *_: entries[3].delete(0, "end"))
-        label(box, "多个目标用逗号分隔。登录时仅检查 VPN 隧道状态。\n仅填写已独立核对的证书指纹；留空时使用正常证书校验。",
+            if row["pin"]:
+                def copy_pin():
+                    w.clipboard_clear()
+                    w.clipboard_append(row["pin"].upper())
+                    copy.config(text="已复制")
+                copy = button(box, "复制已存指纹", copy_pin)
+                copy.grid(row=4, column=2, padx=(10, 0))
+                gateway_text.trace_add("write", lambda *_: copy.config(state="disabled"))
+        label(box, "多个目标用逗号分隔。登录时仅检查 VPN 隧道状态。\n仅填写已独立核对的证书指纹。留空时使用系统证书校验。",
               9, MUTED, justify="left").grid(row=6, columnspan=2, sticky="w", pady=10)
         def submit():
             if self.creating:

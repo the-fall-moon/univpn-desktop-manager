@@ -257,7 +257,7 @@ func run() error {
 	if len(os.Args) == 2 && os.Args[1] == "--self-test" {
 		return verifyDriver()
 	}
-	if len(os.Args) != 3 {
+	if len(os.Args) != 3 && !(len(os.Args) == 4 && os.Args[1] == "probe") {
 		return errors.New("请通过 UniVPN 连接管理器打开")
 	}
 	p, err := loadProfile(os.Args[2])
@@ -268,6 +268,17 @@ func run() error {
 	defer cancel()
 	switch os.Args[1] {
 	case "probe":
+		// Test a user-supplied fingerprint before the GUI persists it. A
+		// probe cannot replace an existing pin or enter the login path.
+		if len(os.Args) == 4 {
+			if p.Pin != "" || os.Args[3] == "" {
+				return errors.New("无法替换已有证书指纹或使用空指纹")
+			}
+			p.Pin = os.Args[3]
+			if err := p.validate(); err != nil {
+				return err
+			}
+		}
 		if err = p.checkGateway(ctx); err != nil {
 			return err
 		}
@@ -295,6 +306,13 @@ func main() {
 			os.Exit(20)
 		}
 		code := 1
+		var review *certificateReview
+		if errors.As(err, &review) {
+			code = 30
+			if os.Args[1] == "probe" {
+				fmt.Println(review.fingerprint)
+			}
+		}
 		var detail *responseError
 		if errors.As(err, &detail) {
 			code = detail.code

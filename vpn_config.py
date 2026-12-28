@@ -7,6 +7,16 @@ import re
 NAME = re.compile(r"[a-z][a-z0-9-]{0,23}")
 
 
+def normalize_pin(value):
+    """Accept common byte-separated SHA-256 displays, never a partial digest."""
+    value = value.strip()
+    if re.fullmatch(r"(?:[0-9a-fA-F]{2}[:\s-]+){31}[0-9a-fA-F]{2}", value):
+        value = re.sub(r"[:\s-]+", "", value)
+    if not re.fullmatch(r"[0-9a-fA-F]{64}", value):
+        raise ValueError("请填写独立核对过的服务器证书 SHA-256，需完整的 64 位十六进制字符。")
+    return value.lower()
+
+
 def network_config(name, gateway, targets, pin, *, editing=False, directory):
     reserved = os.path.isreserved(name) if hasattr(os.path, "isreserved") else Path(name).is_reserved()
     if not NAME.fullmatch(name) or reserved:
@@ -31,7 +41,5 @@ def network_config(name, gateway, targets, pin, *, editing=False, directory):
         raise ValueError("目标须为不重复的 IPv4 或 IPv4 CIDR，且不能是默认路由。")
     config = dict(gateway=host, port=port, allowed_cidrs=list(map(str, nets)))
     if pin:
-        if not re.fullmatch(r"[0-9a-fA-F]{64}", pin):
-            raise ValueError("证书指纹须为独立核对过的 64 位十六进制 SHA-256。")
-        config["approved_certificate_sha256"] = pin.lower()
+        config["approved_certificate_sha256"] = normalize_pin(pin)
     return config

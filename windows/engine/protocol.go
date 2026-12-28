@@ -33,7 +33,7 @@ func identify(ctx context.Context, opt *vpn.TLSOptions) (string, error) {
 	}
 	conn, err := vpn.DialTLS(ctx, *opt)
 	if err != nil {
-		return "", err
+		return "", explainCertificate(err, opt.PinSHA256 != "")
 	}
 	defer conn.Close()
 	// The discovery connection used system PKI or a previously approved pin.
